@@ -1,0 +1,121 @@
+import { readFileSync } from 'node:fs';
+import { expect } from 'playwright/test';
+import { test } from './fixtures.mjs';
+import { seedReview } from './review.mjs';
+
+const intent = JSON.parse(readFileSync('internal/inception/testdata/native-unrestricted.intent.json', 'utf8'));
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+test('saved draft survives workspace reload', async ({ app }) => {
+    const name = 'Browser workspace';
+    const title = 'Persistence check';
+    await app.getByLabel('New workspace name').fill(name);
+    await button(app, 'Create workspace').click();
+    await expect(app.getByLabel('Select workspace').locator('option:checked')).toHaveText(name);
+    await button(app, 'New Systematic draft').click();
+    await app.locator('#draft-title').fill(title);
+    await button(app, 'Save draft').click();
+    const draft = app.getByRole('button', { name: /Persistence check/ });
+    await expect(draft).toContainText('Revision 2');
+    await app.reload();
+    await app.getByLabel('Select workspace').selectOption({ label: name });
+    await draft.click();
+    await expect(app.locator('#draft-title')).toHaveValue(title);
+});
+
+async function openReview(page, ids, view) {
+    await page.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    await page.getByRole('button').filter({ hasText: intent.title }).click();
+    await button(page, view).click();
+    await expect(button(page, view)).toHaveAttribute('aria-current', 'page');
+}
+
+async function stage(page, first, last) {
+    if (first > 1) await button(page, 'Add source').click();
+    let data = '';
+    for (let i = first; i <= last; i++)
+        data += `TY  - JOUR\nTI  - Synthetic study ${i}\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/synthetic${i}\nER  -\n`;
+    await page.getByLabel('Source label').fill('Import ' + first);
+    await page
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'synthetic-' + first + '.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(page, 'Stage source').click();
+    await expect(page.getByText('Synthetic study ' + last, { exact: true }).first()).toBeVisible();
+    await expect(button(page, 'Accept corpus')).toBeEnabled();
+}
+
+test('stale preview in another tab needs a new acceptance', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 4);
+    const other = await app.context().newPage();
+    await other.goto(app.url());
+    await openReview(other, ids, 'Corpus');
+    await stage(other, 5, 5);
+    await expect(app.getByText('Synthetic study 5', { exact: true })).toHaveCount(0);
+    await button(app, 'Accept corpus').click();
+    await expect(app.getByText(/The corpus has changed/)).toBeVisible();
+    await expect(app.getByText('Synthetic study 5', { exact: true }).first()).toBeVisible();
+    const snapshot = new URL(
+        `/api/v1/research/workspaces/${ids.workspaceId}/reviews/${ids.reviewId}/corpus/snapshot`,
+        app.url(),
+    ).href;
+    const refused = await app.request.get(snapshot);
+    expect(refused.status()).toBe(404);
+    expect((await refused.json()).detail.code).toBe('CORPUS_NOT_ACCEPTED');
+    await button(app, 'Accept corpus').click();
+    await expect(button(app, 'Open screening')).toBeVisible();
+    const saved = await app.request.get(snapshot);
+    expect(await saved.json()).toMatchObject({ record_count: 5, study_count: 5 });
+});
+
+test('NS-015 screening restores votes and opens the next pending study', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 5);
+    await button(app, 'Accept corpus').click();
+    await button(app, 'Open screening').click();
+    await button(app, 'Create screening batch').click();
+    const batch = app
+        .locator('dt')
+        .filter({ hasText: /^Batch id$/ })
+        .locator('+ dd');
+    const title = app.locator('#screening-record-title');
+    await expect(title).toBeVisible();
+    const id = await batch.textContent();
+    expect(id).toBeTruthy();
+    const votes = ['Include', 'Maybe', 'Include'];
+    const decision = app.getByRole('group', { name: 'Decision', exact: true });
+    for (const [i, outcome] of votes.entries()) {
+        await expect(title).toHaveText('Synthetic study ' + (i + 1));
+        await decision.getByRole('button', { name: new RegExp('^' + outcome) }).click();
+        await expect(app.getByLabel(i + 1 + ' of 5 studies decided')).toBeVisible();
+    }
+    await expect(title).toHaveText('Synthetic study 4');
+    await app.reload();
+    await openReview(app, ids, 'Screening');
+    await button(app, 'Create screening batch').click();
+    await expect(app.getByLabel('3 of 5 studies decided')).toBeVisible();
+    await expect(batch).toHaveText(id);
+    await expect(decision.getByRole('button', { name: /^Include/ })).toBeEnabled();
+    const queue = app.locator('[aria-label="Screening queue"] ol button');
+    await expect(queue).toHaveCount(2);
+    await expect(queue.first()).toContainText('Synthetic study 4');
+    await expect.soft(title, 'NS-015 resumed selection').toHaveText('Synthetic study 4');
+    if (test.info().errors.length) {
+        await test.info().attach('resumed screening before changing views', {
+            body: await app.screenshot(),
+            contentType: 'image/png',
+        });
+    }
+    await app
+        .locator('[aria-label="Queue view"]')
+        .getByRole('button', { name: /Decided/ })
+        .click();
+    await expect(queue).toHaveCount(3);
+    for (const [i, outcome] of votes.entries()) {
+        await expect(queue.filter({ hasText: 'Synthetic study ' + (i + 1) })).toContainText(outcome.toUpperCase());
+    }
+});

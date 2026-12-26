@@ -39,6 +39,19 @@ npm.cmd run check
 
 The Go suite checks canonical protocol bytes against reference fixtures and covers concurrent approvals, retry behavior, audit corruption, and backup and restore.
 
+### Browser and component tests
+
+Use the project-local tools from the application root. After `npm.cmd ci`, install the matching Chromium headless shell once and repeat after upgrading Playwright.
+
+~~~powershell
+npm.cmd run setup:browser
+npm.cmd run test:browser -- --list
+npm.cmd run test:browser
+npm.cmd run test:regression
+~~~
+
+Playwright Test builds the app, starts its own loopback server and uses a fresh database and browser context for each journey. Vitest runs the separate React regression checks. Some checks reproduce open defects and return a failing status. See [browser checks and known failures](docs/m2-3-1-browser-checks.md).
+
 - [Local runbook](docs/NEXUS.md)
 - [Protocol compiler and approval flow](docs/INCEPTION.md)
 - [Product specification and release scope](docs/go-rewrite/production/README.md)

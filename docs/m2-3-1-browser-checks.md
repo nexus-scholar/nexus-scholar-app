@@ -1,14 +1,19 @@
 # M2.3.1 browser regression checks
 
-Run from the application root with Go, Node 24, the locked npm dependencies and an installed Chromium browser. On Windows the runner tries Edge first, then Chrome. Set `CHROME_BIN` to override the executable path.
+Run from the application root with Go and Node 24. The lockfile pins Playwright and Vitest as direct development dependencies. The test runner comes from `playwright/test`. No global CLI is required.
 
 ```powershell
+npm.cmd ci
+npm.cmd run setup:browser
+npm.cmd run test:browser -- --list
 npm.cmd run test:browser
 ```
 
-The runner builds the current Go application and frontend in a new temporary directory, starts a loopback server on an assigned port and creates a fresh browser profile. Discovery stays offline. Each run uses synthetic inputs and its own database. The runner closes its child processes and removes the temporary directory on normal completion or test failure. It never attaches to an existing browser session.
+The setup command downloads the matching Chromium headless shell. Rerun it after a Playwright upgrade. For an offline Windows development session with a redirected local application directory, the configuration can reuse a cached Playwright headless shell from the user's profile. The runner prints the fallback revision. Set `CHROME_BIN` to choose an executable explicitly. CI should install the matching browser. Browser binaries and screenshots stay outside version control.
 
-The browser executes DOM actions against the built React application. File input uses synthetic RIS data. A separate approved review is prepared through the application's authenticated HTTP API. The fixture setup does not exercise approval through the UI. The suite does not measure pointer hit targets, keyboard navigation or visual layout.
+Playwright builds the current Go application and frontend in a temporary directory per worker. Every test uses a fresh browser context, loopback server and temporary database. Discovery stays offline. The fixture cleans up after normal completion or failure. Tests upload synthetic RIS files and prepare approved reviews through the authenticated HTTP API. Approval through the UI, keyboard navigation and visual layout are separate checks.
+
+Use `npm.cmd run test:browser -- --grep "stale preview"` to isolate the two-tab journey. Failure screenshots are written under the ignored `.test-runs/playwright/` directory. Keep these local and review them before sharing.
 
 ## Observations on 26 December 2026
 
@@ -31,4 +36,4 @@ The regression waits for the Include action to become enabled. A navigation butt
 
 The separate `npm.cmd run test:regression` command runs the M2.2 static React checks. Those nine cases had seven known failures and two passes. The browser journeys cover persistence and exact acceptance. They do not replace checks for pending loads, misleading labels or provider eligibility.
 
-The current runner uses Node's built-in WebSocket support and the Chromium DevTools protocol. No new dependency was installed. Evaluate migration to Playwright when the registry is available before expanding the browser harness.
+Playwright replaces the original custom WebSocket runner. Keep the pending-study assertion active until the selection defect is resolved.

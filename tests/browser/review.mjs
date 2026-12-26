@@ -66,20 +66,3 @@ export async function seedReview(ui) {
     );
     return { workspaceId: workspace.id, reviewId: receipt.review_id };
 }
-
-export async function openReview(ui, ids, view) {
-    const workspaceSelect = ui.document.querySelector('select[aria-label="Select workspace"]');
-    if (!workspaceSelect) throw new Error('Workspace selector is not available');
-    await ui.wait(() => [...workspaceSelect.options].some((o) => o.value === ids.workspaceId), 'workspace catalog');
-    await ui.fill(workspaceSelect, ids.workspaceId);
-    await ui.wait(() => workspaceSelect.value === ids.workspaceId, 'Corpus lab workspace selected');
-
-    await ui.click(ui.intent.title);
-    const tab = view === 'corpus' ? 'Corpus' : view === 'screening' ? 'Screening' : undefined;
-    if (!tab) throw new Error(`Unsupported review panel: ${view}`);
-    await ui.click(tab);
-    await ui.wait(
-        () => ui.document.querySelector(`nav [aria-current="page"]`)?.textContent?.trim() === tab,
-        `${tab} panel opened`,
-    );
-}

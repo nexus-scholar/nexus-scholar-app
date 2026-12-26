@@ -9,7 +9,8 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
-        "test:browser": "node tests/browser/run.mjs",
+        "setup:browser": "playwright install chromium --only-shell",
+        "test:browser": "playwright test",
         "test:regression": "vitest run --config tests/regression/vitest.config.ts",
         "check": "vp check",
         "check:fix": "vp check --fix"
@@ -38,8 +39,10 @@
         "@vgpu/wgsl": "^0.6.0",
         "concurrently": "^10.0.6",
         "laravel-vite-plugin": "^3.2.0",
+        "playwright": "1.66.1",
         "shadcn": "^4.24.1",
-        "vite-plus": "1.8.0"
+        "vite-plus": "1.8.0",
+        "vitest": "5.1.1"
     },
     "overrides": {
         "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
