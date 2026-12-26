@@ -1,5 +1,16 @@
 # M2.2 defect register and regression baseline
 
+## M2 maintenance review
+
+On 26 December 2026 the npm registry was unreachable from the verification session. The previous local npm audit report and the installed dependency tree identified two paths to review before distribution.
+
+- `vgpu@0.6.0` pins `@modelcontextprotocol/server@2.0.0`. The app imports browser graphics for the welcome screen. No application use of an MCP HTTP server was identified. The previous report listed [session isolation](https://github.com/advisories/GHSA-jm63-cq47-j5jp), [validation](https://github.com/advisories/GHSA-46jr-4wx8-v453), [authentication](https://github.com/advisories/GHSA-rvq5-wwqv-78pq) and [request limits](https://github.com/advisories/GHSA-f897-62hf-6gxq).
+- `vite-plus@1.8.0` brings in `@vitest/browser@5.1.1` and `ws@8.22.2` through development tooling. See the [WebSocket advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+
+Run `npm audit` and `npm audit --omit=dev` with registry access before distribution. Evaluate compatible parent package updates against the build and browser tests. The earlier audit count does not establish exposure in a running research workspace.
+
+## Regression history
+
 **M2.4d update.** NS-008 now distinguishes simulation, disabled assistance and a configured model. Unverified status blocks model submission while manual prompt exchange remains available. See the [AI disclosure checks](m2-3-1-browser-checks.md#m24d-ai-disclosure). The earlier findings below are retained for comparison.
 
 **M2.4c update.** NS-004 now blocks a new run with no runnable providers in the browser and server. NS-007 explains when draft evidence is unavailable. Discovery history honors the requested scope, and Recon checks the draft revision before offering a run. See the [discovery verification](m2-3-1-browser-checks.md#m24c-discovery-and-recon).

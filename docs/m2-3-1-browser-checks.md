@@ -69,6 +69,6 @@ The regression waits for the Include action to become enabled. A navigation butt
 
 ## Scope and maintenance
 
-The separate `npm.cmd run test:regression` command runs nine React and helper checks. After M2.4a and M2.4b, six pass. NS-004 (search eligibility), NS-007 (Recon instructions) and NS-008 (AI disclosure) remain open.
+The separate `npm.cmd run test:regression` command runs nine React and helper checks. All nine passed locally after M2.4d, including search eligibility, Recon guidance and AI disclosure.
 
 Playwright replaces the original custom WebSocket runner. Keep the pending-study assertion active to prevent a recurrence.
