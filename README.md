@@ -36,7 +36,11 @@ The launcher opens a browser session on a loopback address. Workspace data is st
 
 ## Architecture and verification
 
-Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexus-scholar/scholar-discovery) provides search planning, execution, provider adapters and identifier lookup as a pinned Go dependency. Nexus Scholar controls protocol authorization, citation chasing, persistence, audit history and corpus acceptance. Laravel for Go serves the application, and React renders the Review Desk.
+Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexus-scholar/scholar-discovery) provides search planning, execution, provider adapters and identifier lookup as a pinned Go dependency. [Scholar Corpus v0.1.1](https://github.com/nexus-scholar/scholar-corpus/releases/tag/v0.1.1) parses RIS and NBIB and groups records with consistent validated DOI evidence. Nexus Scholar controls protocol authorization, citation chasing, persistence, audit history and corpus acceptance. Laravel for Go serves the application, and React renders the Review Desk.
+
+The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate screening studies. The limit of 10,000 applies only to suggestions. The current UI does not display the candidate list.
+
+Use a fresh workspace for this version. Workspace schema 12 adds parser and matching provenance. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
 
 ~~~powershell
 go test ./...

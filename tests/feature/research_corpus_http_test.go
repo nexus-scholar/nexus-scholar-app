@@ -240,7 +240,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 		t.Fatalf("listed sources: %s %v", body, err)
 	}
 
-	// Preview: 7 records -> 5 studies with the fixture clusters.
+	// Preview: 7 records -> 6 studies with the fixture clusters.
 	status, body = h.request(t, "GET", corpusBase+"/preview", "", headersFor(h, t))
 	if status != 200 {
 		t.Fatalf("preview: %d %s", status, body)
@@ -249,7 +249,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 	if err := json.Unmarshal(body, &preview); err != nil {
 		t.Fatal(err)
 	}
-	if preview.RecordCount != 7 || preview.StudyCount != 5 || len(preview.Studies) != 5 {
+	if preview.RecordCount != 7 || preview.StudyCount != 6 || len(preview.Studies) != 6 {
 		t.Fatalf("preview counts: %+v", preview)
 	}
 	recordKeyOf := func(record workspace.CorpusRecord) string {
@@ -277,10 +277,10 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 	}
 	wantClusters := map[string]bool{
 		"ieee-1,pubmed-1": true,
-		"ieee-2,pubmed-2": true,
-		"pubmed-3":        true,
-		"ieee-3":          true,
-		"ieee-4":          true,
+		"ieee-2":          true, "pubmed-2": true,
+		"pubmed-3": true,
+		"ieee-3":   true,
+		"ieee-4":   true,
 	}
 	for joined := range gotClusters {
 		if !wantClusters[joined] {
@@ -302,9 +302,9 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 				t.Fatalf("doi cluster: %+v", study)
 			}
 		}
-		if joined == "ieee-2,pubmed-2" {
-			if study.Rule != "fuzzy_title_author_year" || study.DisplayAbstract == nil || *study.DisplayAbstract != "PubMed abstract two." {
-				t.Fatalf("fuzzy cluster: %+v", study)
+		if joined == "pubmed-2" {
+			if study.Rule != "singleton" || study.DisplayAbstract == nil || *study.DisplayAbstract != "PubMed abstract two." {
+				t.Fatalf("separate candidate: %+v", study)
 			}
 		}
 	}
@@ -347,11 +347,11 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 	if status != http.StatusCreated {
 		t.Fatalf("accept: %d %s", status, body)
 	}
-	if snapshot.RecordCount != 7 || snapshot.StudyCount != 5 || len(snapshot.Studies) != 5 {
+	if snapshot.RecordCount != 7 || snapshot.StudyCount != 6 || len(snapshot.Studies) != 6 {
 		t.Fatalf("snapshot counts: %+v", snapshot)
 	}
 	if snapshot.ProtocolFingerprint != protocolFingerprint || snapshot.ProtocolVersion != 1 ||
-		snapshot.DedupAlgorithmVersion != "corpus-dedup-v2" || !strings.HasPrefix(snapshot.Fingerprint, "sha256:") {
+		snapshot.DedupAlgorithmVersion != "corpus-match-v1" || !strings.HasPrefix(snapshot.Fingerprint, "sha256:") {
 		t.Fatalf("snapshot binding: %+v", snapshot)
 	}
 	// Retry with the same key and with a new key returns the one snapshot.
@@ -451,7 +451,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 		t.Fatal(err)
 	}
 	restoredSnapshot, err := receiver.GetCorpusSnapshot(ctx, receiverActor, ws.ID, reviewID)
-	if err != nil || restoredSnapshot.Fingerprint != snapshot.Fingerprint || restoredSnapshot.StudyCount != 5 {
+	if err != nil || restoredSnapshot.Fingerprint != snapshot.Fingerprint || restoredSnapshot.StudyCount != 6 {
 		t.Fatalf("restored snapshot: %+v %v", restoredSnapshot, err)
 	}
 	restoredSources, err := receiver.ListCorpusSources(ctx, receiverActor, ws.ID, reviewID)
@@ -495,7 +495,7 @@ func currentAcceptanceBody(t *testing.T, h *researchHTTP, base string) string {
 	return acceptanceBody(t, preview)
 }
 
-const workspaceSchemaLatestForTest = 11
+const workspaceSchemaLatestForTest = 12
 
 func headersFor(h *researchHTTP, t *testing.T) map[string]string {
 	t.Helper()

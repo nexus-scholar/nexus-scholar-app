@@ -1,5 +1,3 @@
-//go:build corpus_compat
-
 package feature_test
 
 import (
@@ -8,9 +6,9 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -23,7 +21,7 @@ import (
 )
 
 const (
-	compatDedupVersion = "corpus-dedup-v2"
+	compatDedupVersion = "corpus-match-v1"
 	compatSharedDOI    = "10.1000/compat-shared"
 	compatNBIB         = "PMID- 41000001\nTI  - Uploaded DOI title\nFAU - Rossi, M.\nDP  - 2024\n" +
 		"AID - 10.1000/COMPAT-SHARED [doi]\nPT  - Journal Article\n\n" +
@@ -31,8 +29,7 @@ const (
 		"AB  - Uploaded weak-match abstract.\nPT  - Journal Article\n"
 )
 
-// tests/test-corpus-compat.ps1 supplies the published module for this build tag.
-func TestResearchCorpusV010Compatibility(t *testing.T) {
+func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	store, err := workspace.Open(root)
@@ -102,19 +99,36 @@ func TestResearchCorpusV010Compatibility(t *testing.T) {
 
 	var preview workspace.CorpusPreview
 	read(corpusBase+"/preview", &preview)
-	doiStudy := workspace.CorpusStudy{
+	doiStudy := workspace.CorpusStudy{AbstractFrom: harvest.Records[0].OccurrenceRef,
 		RepresentativeRecordID: upload.Records[0].ID, DisplayAbstract: harvest.Records[0].Abstract,
 		Rule: "doi", Records: []workspace.CorpusRecord{upload.Records[0], harvest.Records[0]},
 	}
-	weakStudy := workspace.CorpusStudy{
+	weakStudy := workspace.CorpusStudy{AbstractFrom: upload.Records[1].OccurrenceRef,
 		RepresentativeRecordID: upload.Records[1].ID, DisplayAbstract: upload.Records[1].Abstract,
-		Rule: "fuzzy_title_author_year", Records: []workspace.CorpusRecord{upload.Records[1], harvest.Records[1]},
+		Rule: "singleton", Records: []workspace.CorpusRecord{upload.Records[1]},
 	}
-	expectedStudies := []workspace.CorpusStudy{doiStudy, weakStudy}
-	expectedPreviewDigest := "sha256:" + compatSHA(mustJSON([]any{
-		reviewID, protocol, compatDedupVersion, [][2]string{{upload.ID, upload.SHA256}, {harvest.ID, harvest.SHA256}}, expectedStudies,
-	}))
-	if preview.RecordCount != 4 || preview.StudyCount != 2 || preview.PreviewDigest != expectedPreviewDigest ||
+	third := workspace.CorpusStudy{RepresentativeRecordID: harvest.Records[1].ID, AbstractFrom: harvest.Records[1].OccurrenceRef, DisplayAbstract: harvest.Records[1].Abstract, Rule: "singleton", Records: []workspace.CorpusRecord{harvest.Records[1]}}
+	expectedStudies := []workspace.CorpusStudy{doiStudy, weakStudy, third}
+	records := append(slices.Clone(upload.Records), harvest.Records...)
+	wantGroups := []corpus.Group{
+		{Members: []string{records[0].OccurrenceRef, records[2].OccurrenceRef}, Representative: records[0].OccurrenceRef, Rule: corpus.RuleDOI,
+			DOI: compatSharedDOI, DisplayAbstract: "Discovery DOI abstract.", AbstractFrom: records[2].OccurrenceRef},
+		{Members: []string{records[1].OccurrenceRef}, Representative: records[1].OccurrenceRef, Rule: corpus.RuleSingleton,
+			DisplayAbstract: "Uploaded weak-match abstract.", AbstractFrom: records[1].OccurrenceRef},
+		{Members: []string{records[3].OccurrenceRef}, Representative: records[3].OccurrenceRef, Rule: corpus.RuleSingleton,
+			DisplayAbstract: "Discovery weak-match abstract.", AbstractFrom: records[3].OccurrenceRef},
+	}
+	wantCandidate := workspace.CorpusCandidate{Conflicts: []string{}, Left: records[1].OccurrenceRef, Right: records[3].OccurrenceRef,
+		Evidence: []workspace.CorpusEvidence{{Rule: corpus.RuleTitleAuthorYear, Title: "canopy segmentation", FirstAuthor: "lee", YearDelta: 1}}}
+
+	matching := workspace.CorpusMatching{ParserVersion: "github.com/nexus-scholar/scholar-corpus@v0.1.1", MatchProfile: compatDedupVersion, MaxCandidates: 10000, Candidates: []workspace.CorpusCandidate{wantCandidate}}
+	if !reflect.DeepEqual(preview.CorpusMatching, matching) {
+		t.Fatalf("matching evidence: %+v", preview.CorpusMatching)
+	}
+	manifest := [][]any{{1, upload.FileName, "nbib", upload.SHA256}, {2, harvest.FileName, "ris", harvest.SHA256}}
+	expectedFingerprint := "sha256:" + compatSHA(mustJSON([]any{"nexus-corpus-v1", protocol, manifest, matching, wantGroups}))
+	expectedPreviewDigest := "sha256:" + compatSHA(mustJSON([]any{reviewID, expectedFingerprint, expectedStudies}))
+	if preview.RecordCount != 4 || preview.StudyCount != 3 || preview.PreviewDigest != expectedPreviewDigest ||
 		!reflect.DeepEqual(preview.Studies, expectedStudies) {
 		t.Fatalf("Nexus preview changed: got %+v, expected digest %s and studies %+v", preview, expectedPreviewDigest, expectedStudies)
 	}
@@ -136,10 +150,12 @@ func TestResearchCorpusV010Compatibility(t *testing.T) {
 	status, body = post(corpusBase+"/accept", "accept", payload)
 	var snapshot workspace.CorpusSnapshot
 	requireCorpusCompatResponse(t, http.StatusCreated, status, body, &snapshot)
-	expectedFingerprint := compatSnapshotFingerprint(protocol, upload.SHA256, harvest.SHA256)
+	if !reflect.DeepEqual(snapshot.CorpusMatching, matching) {
+		t.Fatal("snapshot lost matching evidence")
+	}
 	if snapshot.ID == "" || snapshot.ReviewID != reviewID || snapshot.ProtocolFingerprint != protocol ||
 		snapshot.ProtocolVersion != 1 || snapshot.DedupAlgorithmVersion != compatDedupVersion ||
-		snapshot.RecordCount != 4 || snapshot.StudyCount != 2 || snapshot.Fingerprint != expectedFingerprint ||
+		snapshot.RecordCount != 4 || snapshot.StudyCount != 3 || snapshot.Fingerprint != expectedFingerprint ||
 		len(snapshot.Studies) != len(expectedStudies) {
 		t.Fatalf("unexpected accepted snapshot: %+v, expected fingerprint %s", snapshot, expectedFingerprint)
 	}
@@ -182,6 +198,7 @@ func TestResearchCorpusV010Compatibility(t *testing.T) {
 	wantScreeningStudies := []workspace.ScreeningStudy{
 		{ID: studyIDs[0], Title: upload.Records[0].Title, Authors: upload.Records[0].Authors, Year: upload.Records[0].Year, Abstract: doiStudy.DisplayAbstract},
 		{ID: studyIDs[1], Title: upload.Records[1].Title, Authors: upload.Records[1].Authors, Year: upload.Records[1].Year, Abstract: weakStudy.DisplayAbstract},
+		{ID: studyIDs[2], Title: harvest.Records[1].Title, Authors: harvest.Records[1].Authors, Year: harvest.Records[1].Year, Abstract: third.DisplayAbstract},
 	}
 	if screen.SnapshotID != snapshot.ID || screen.ProtocolFingerprint != protocol ||
 		screen.SnapshotFingerprint != snapshot.Fingerprint || screen.BatchSHA256 != batchHash ||
@@ -216,11 +233,13 @@ func TestResearchCorpusV010Compatibility(t *testing.T) {
 		t.Fatalf("valid bound vote did not survive read-back: %+v", afterVote.Studies)
 	}
 
-	compareCorpusV010(t, root, ws.ID, upload, harvest)
+	if afterVote.Studies[2].OwnHead != nil {
+		t.Fatal("vote propagated to a candidate")
+	}
 	var persisted workspace.CorpusSnapshot
 	read(corpusBase+"/snapshot", &persisted)
 	if !reflect.DeepEqual(persisted, snapshot) {
-		t.Fatalf("accepted snapshot changed after screening and comparison: %+v", persisted)
+		t.Fatalf("accepted snapshot changed after screening: %+v", persisted)
 	}
 }
 
@@ -234,98 +253,101 @@ func requireCorpusCompatResponse(t *testing.T, wantStatus, status int, body []by
 	}
 }
 
-func compatSnapshotFingerprint(protocol, uploadSHA, harvestSHA string) string {
-	doi := []string{
-		compatSHA([]byte(uploadSHA + "|1|uploaded doi title|2024|" + compatSharedDOI + "|rossi")),
-		compatSHA([]byte(harvestSHA + "|1|discovery doi title|2024|" + compatSharedDOI + "|rossi")),
-	}
-	weak := []string{
-		compatSHA([]byte(uploadSHA + "|2|canopy segmentation|2023||lee")),
-		compatSHA([]byte(harvestSHA + "|2|canopy segmentation|2024||lee")),
-	}
-	slices.Sort(doi)
-	slices.Sort(weak)
-	studies := [][]string{doi, weak}
-	if doi[0] > weak[0] {
-		studies[0], studies[1] = studies[1], studies[0]
-	}
-	records := slices.Concat(doi, weak)
-	slices.Sort(records)
-	wire := struct {
-		Protocol string     "json:\"protocol_fingerprint\""
-		Version  string     "json:\"dedup_algorithm_version\""
-		Records  []string   "json:\"record_hashes\""
-		Studies  [][]string "json:\"studies\""
-	}{protocol, compatDedupVersion, records, studies}
-	return "sha256:" + compatSHA(mustJSON(wire))
-}
-
 func compatSHA(raw []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }
-
-func compareCorpusV010(t *testing.T, root, workspaceID string, upload, harvest workspace.CorpusSource) {
-	t.Helper()
-	path := filepath.ToSlash(filepath.Join(root, workspaceID, "workspace.sqlite"))
-	if !strings.HasPrefix(path, "/") {
-		path = "/" + path
+func TestCorpusOccurrenceIntegrity(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := workspace.Open(root)
+	if err != nil {
+		t.Fatal(err)
 	}
-	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
-	db, err := sql.Open("sqlite", dsn.String())
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "occurrences", "Synthetic occurrences")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "occurrences")
+	const ris = "TY  - JOUR\nTI  - Repeat\nAU  - Doe, J\nPY  - 2023\nAB  - First sentence.\nSecond sentence.\nER  - \n"
+	stage := func(key string) (workspace.CorpusSource, error) {
+		return store.StageSource(ctx, actor, ws.ID, review, key, "Repeated", "same.ris", []byte(ris))
+	}
+	first, err := stage("upload-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Diagnostics) != 1 || first.Diagnostics[0].Code != "IMPORT_RIS_ABSTRACT_CONTINUATION" || first.Diagnostics[0].Position != 1 || len(first.Records) != 1 || first.Records[0].Abstract == nil || *first.Records[0].Abstract != "First sentence. Second sentence." {
+		t.Fatalf("recovery: %+v", first)
+	}
+	replay, err := stage("upload-a")
+	if err != nil || !reflect.DeepEqual(first, replay) {
+		t.Fatalf("replay: %+v %v", replay, err)
+	}
+	second, err := stage("upload-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SHA256 != second.SHA256 || first.ID == second.ID || first.Records[0].OccurrenceRef == second.Records[0].OccurrenceRef {
+		t.Fatal("repeated imports lost their identity")
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil || preview.StudyCount != 2 || len(preview.Candidates) != 1 || preview.Candidates[0].Left != first.Records[0].OccurrenceRef || preview.Candidates[0].Right != second.Records[0].OccurrenceRef {
+		t.Fatalf("repeat: %+v %v", preview, err)
+	}
+	// Simulate an unmarked source in this disposable workspace.
+	db, err := sql.Open("sqlite", filepath.Join(root, ws.ID, "workspace.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-
-	var records []corpus.MatchRecord
-	for _, source := range []workspace.CorpusSource{upload, harvest} {
-		var raw []byte
-		if err := db.QueryRow("SELECT original_bytes FROM corpus_sources WHERE id = ?", source.ID).Scan(&raw); err != nil {
-			t.Fatal(err)
-		}
-		if compatSHA(raw) != source.SHA256 || int64(len(raw)) != source.ByteSize ||
-			(source.ID == upload.ID && !bytes.Equal(raw, []byte(compatNBIB))) {
-			t.Fatalf("staged bytes do not match the source receipt: %s", source.Label)
-		}
-		parsed, err := corpus.Parse(source.FileName, raw)
-		if err != nil || parsed.SourceDigest != "sha256:"+source.SHA256 ||
-			len(parsed.Records) != len(source.Records) || len(parsed.Diagnostics) != 0 {
-			t.Fatalf("v0.1.0 parsing disagrees on source %s: %+v, %v", source.Label, parsed, err)
-		}
-		for index, record := range parsed.Records {
-			staged := source.Records[index]
-			if record.Position != staged.Position || staged.Title == nil || record.Title != *staged.Title ||
-				!slices.Equal(record.Authors, staged.Authors) || !reflect.DeepEqual(record.Year, staged.Year) {
-				t.Fatalf("v0.1.0 metadata disagrees with staged record: %+v vs %+v", record, staged)
-			}
-			key, err := corpus.SourceRecordKey(parsed.SourceDigest, record.Position)
-			if err != nil {
-				t.Fatal(err)
-			}
-			ref := fmt.Sprintf("%02d/%s", source.StagingSeq, key)
-			records = append(records, corpus.MatchRecord{Ref: ref, Record: record})
-		}
+	if _, err := db.Exec("UPDATE corpus_sources SET parser_version='' WHERE id=?", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stage("upload-c"); !errors.Is(err, workspace.ErrCorpusParser) {
+		t.Fatalf("mixed parser staging: %v", err)
+	}
+	if _, err := store.PreviewCorpus(ctx, actor, ws.ID, review); !errors.Is(err, workspace.ErrCorpusParser) {
+		t.Fatalf("unmarked preview: %v", err)
+	}
+	if _, err := store.AcceptCorpus(ctx, actor, ws.ID, review, "unmarked", preview.PreviewDigest); !errors.Is(err, workspace.ErrCorpusParser) {
+		t.Fatalf("unmarked acceptance: %v", err)
 	}
 
-	match, err := corpus.Match(records, corpus.MatchOptions{})
-	if err != nil || match.Profile != "corpus-match-v1" || match.CandidatesTruncated ||
-		len(match.Groups) != 3 || len(match.Candidates) != 1 {
-		t.Fatalf("unexpected v0.1.0 result: %+v, %v", match, err)
+	conflictReview, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "conflicts")
+	pair := strings.Replace(ris, "AB  -", "DO  - 10.1000/a\nDO  - 10.1000/b\nAB  -", 1) + strings.Replace(ris, "AB  -", "DO  - 10.1000/a\nAB  -", 1)
+	if _, err := store.StageSource(ctx, actor, ws.ID, conflictReview, "conflicts-upload", "Conflicts", "ids.ris", []byte(pair)); err != nil {
+		t.Fatal(err)
 	}
-	wantGroups := []corpus.Group{
-		{Members: []string{records[0].Ref, records[2].Ref}, Representative: records[0].Ref, Rule: corpus.RuleDOI,
-			DOI: compatSharedDOI, DisplayAbstract: "Discovery DOI abstract.", AbstractFrom: records[2].Ref},
-		{Members: []string{records[1].Ref}, Representative: records[1].Ref, Rule: corpus.RuleSingleton,
-			DisplayAbstract: "Uploaded weak-match abstract.", AbstractFrom: records[1].Ref},
-		{Members: []string{records[3].Ref}, Representative: records[3].Ref, Rule: corpus.RuleSingleton,
-			DisplayAbstract: "Discovery weak-match abstract.", AbstractFrom: records[3].Ref},
-	}
-	wantCandidate := corpus.Candidate{Left: records[1].Ref, Right: records[3].Ref,
-		Evidence: []corpus.Evidence{{Rule: corpus.RuleTitleAuthorYear, Title: "canopy segmentation", FirstAuthor: "lee", YearDelta: 1}}}
-	if !reflect.DeepEqual(match.Groups, wantGroups) || !reflect.DeepEqual(match.Candidates[0], wantCandidate) {
-		t.Fatalf("v0.1.0 changed the expected groups or evidence: groups=%+v candidates=%+v", match.Groups, match.Candidates)
+	conflicts, err := store.PreviewCorpus(ctx, actor, ws.ID, conflictReview)
+	if err != nil || conflicts.StudyCount != 2 || len(conflicts.Candidates) != 1 || !slices.Contains(conflicts.Candidates[0].Conflicts, corpus.ConflictDOI) {
+		t.Fatalf("second DOI lost: %+v %v", conflicts, err)
 	}
 
-	t.Log("4 staged records: Nexus accepted and screened 2 studies (DOI pair, title/author/year pair)")
-	t.Log("the same staged bytes with Scholar Corpus v0.1.0: 3 groups (same DOI pair, two singletons) and 1 title/author/year candidate")
+	large, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "bounded")
+	// 143 choose 2 exceeds the 10,000 suggestion limit.
+	if _, err := store.StageSource(ctx, actor, ws.ID, large, "bounded-upload", "Bounded", "many.ris", []byte(strings.Repeat(ris, 143))); err != nil {
+		t.Fatal(err)
+	}
+	bounded, err := store.PreviewCorpus(ctx, actor, ws.ID, large)
+	if err != nil || bounded.StudyCount != 143 || !bounded.CandidatesTruncated || len(bounded.Candidates) != 10000 {
+		t.Fatalf("groups=%d truncated=%v candidates=%d err=%v", bounded.StudyCount, bounded.CandidatesTruncated, len(bounded.Candidates), err)
+	}
+	for i, study := range bounded.Studies {
+		if study.Records[0].Position != i+1 {
+			t.Fatal("lexical order changed occurrence order")
+		}
+	}
+	frozen, err := store.AcceptCorpus(ctx, actor, ws.ID, large, "bounded-accept", bounded.PreviewDigest)
+	if err != nil || frozen.StudyCount != 143 || !reflect.DeepEqual(frozen.CorpusMatching, bounded.CorpusMatching) {
+		t.Fatalf("bounded acceptance: %v", err)
+	}
+	persisted, err := store.GetCorpusSnapshot(ctx, actor, ws.ID, large)
+	if err != nil || !reflect.DeepEqual(frozen, persisted) {
+		t.Fatalf("bounded snapshot readback: %v", err)
+	}
 }

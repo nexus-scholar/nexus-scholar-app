@@ -353,7 +353,12 @@ func TestReconBindingMigratesV9ToV10(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `DROP TABLE chase_candidates; DROP TABLE citation_edges; DROP TABLE chase_legs; DROP TABLE chase_runs; DROP TABLE recon_bindings; PRAGMA user_version=9`); err != nil {
+	if _, err := db.ExecContext(ctx, `ALTER TABLE corpus_sources DROP COLUMN parser_version;
+ALTER TABLE corpus_records DROP COLUMN identifiers;
+ALTER TABLE corpus_diagnostics DROP COLUMN position;
+ALTER TABLE corpus_studies DROP COLUMN abstract_from;
+ALTER TABLE corpus_snapshots DROP COLUMN matching;
+DROP TABLE chase_candidates; DROP TABLE citation_edges; DROP TABLE chase_legs; DROP TABLE chase_runs; DROP TABLE recon_bindings; PRAGMA user_version=9`); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}
@@ -368,7 +373,7 @@ func TestReconBindingMigratesV9ToV10(t *testing.T) {
 	}
 	defer db.Close()
 	var version int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaChases {
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaCorpusMatch {
 		t.Fatalf("schema version %d: %v", version, err)
 	}
 	var count int

@@ -79,11 +79,12 @@ func TestJSContractsMatchGoWireTypes(t *testing.T) {
 			ExpiresAt:               "2026-12-10T12:30:00Z",
 		},
 		"corpus_preview": workspace.CorpusPreview{
-			PreviewDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-			RecordCount:   1, StudyCount: 1,
+			CorpusMatching: workspace.CorpusMatching{ParserVersion: "github.com/nexus-scholar/scholar-corpus@v0.1.1", MatchProfile: "corpus-match-v1", MaxCandidates: 10000, Candidates: []workspace.CorpusCandidate{}},
+			PreviewDigest:  "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			RecordCount:    1, StudyCount: 1,
 			Studies: []workspace.CorpusStudy{{
 				RepresentativeRecordID: "REC-1", Rule: "singleton",
-				Records: []workspace.CorpusRecord{{ID: "REC-1", SourceID: "SRC-1", Position: 1, Authors: []string{"Example, R."}}},
+				Records: []workspace.CorpusRecord{{ID: "REC-1", OccurrenceRef: "00000000000000000001:00000000000000000001", SourceID: "SRC-1", Position: 1, Authors: []string{"Example, R."}}},
 			}},
 		},
 		"confirmation": receipt,

@@ -19,17 +19,18 @@ import (
 var ErrStaleDraft = errors.New("stale draft revision")
 
 const (
-	workspaceSchemaV1         = 1
-	workspaceSchemaDrafts     = 2
-	workspaceSchemaProtocols  = 3
-	workspaceSchemaAssistance = 4
-	workspaceSchemaCorpus     = 5
-	workspaceSchemaScreening  = 6
-	workspaceSchemaDiscovery  = 7
-	workspaceSchemaHandoff    = 8
-	workspaceSchemaRecon      = 9
-	workspaceSchemaBindings   = 10
-	workspaceSchemaChases     = 11
+	workspaceSchemaV1          = 1
+	workspaceSchemaDrafts      = 2
+	workspaceSchemaProtocols   = 3
+	workspaceSchemaAssistance  = 4
+	workspaceSchemaCorpus      = 5
+	workspaceSchemaScreening   = 6
+	workspaceSchemaDiscovery   = 7
+	workspaceSchemaHandoff     = 8
+	workspaceSchemaRecon       = 9
+	workspaceSchemaBindings    = 10
+	workspaceSchemaChases      = 11
+	workspaceSchemaCorpusMatch = 12
 )
 
 type StaleDraftError struct {
@@ -82,7 +83,7 @@ func migrateDrafts(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == workspaceSchemaChases {
+	if version == workspaceSchemaCorpusMatch {
 		return nil
 	}
 	if version != workspaceSchemaV1 && version != workspaceSchemaDrafts && version != workspaceSchemaProtocols && version != workspaceSchemaAssistance && version != workspaceSchemaCorpus && version != workspaceSchemaScreening && version != workspaceSchemaDiscovery && version != workspaceSchemaHandoff && version != workspaceSchemaRecon && version != workspaceSchemaBindings && version != workspaceSchemaChases {
@@ -99,7 +100,7 @@ func migrateDrafts(ctx context.Context, db *sql.DB) error {
 	if err = tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == workspaceSchemaChases {
+	if version == workspaceSchemaCorpusMatch {
 		return nil
 	}
 	if version == workspaceSchemaV1 {
@@ -240,6 +241,21 @@ CREATE INDEX citation_edges_run ON citation_edges(run_id,ordinal);
 CREATE TABLE chase_candidates(id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES chase_runs(id), ordinal INTEGER NOT NULL, identity_key TEXT NOT NULL, record BLOB NOT NULL, legs BLOB NOT NULL, merged INTEGER NOT NULL DEFAULT 0, UNIQUE(run_id,identity_key), UNIQUE(run_id,ordinal));
 CREATE INDEX chase_candidates_run ON chase_candidates(run_id,ordinal);
 PRAGMA user_version=11;`)
+		if err != nil {
+			return err
+		}
+		version = workspaceSchemaChases
+	}
+
+	// Empty parser markers identify historical sources. Never rematch those rows.
+	if version == workspaceSchemaChases {
+		_, err = tx.ExecContext(ctx, `
+ALTER TABLE corpus_sources ADD COLUMN parser_version TEXT NOT NULL DEFAULT '';
+ALTER TABLE corpus_records ADD COLUMN identifiers BLOB;
+ALTER TABLE corpus_diagnostics ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE corpus_studies ADD COLUMN abstract_from TEXT NOT NULL DEFAULT '';
+ALTER TABLE corpus_snapshots ADD COLUMN matching BLOB;
+PRAGMA user_version=12;`)
 		if err != nil {
 			return err
 		}
