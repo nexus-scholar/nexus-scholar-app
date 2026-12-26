@@ -57,7 +57,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 		t.Fatalf("accept: %d %s", status, body)
 	}
 	var snapshot workspace.CorpusSnapshot
-	if err := json.Unmarshal(body, &snapshot); err != nil || snapshot.StudyCount != 5 {
+	if err := json.Unmarshal(body, &snapshot); err != nil || snapshot.StudyCount != 6 {
 		t.Fatalf("snapshot: %s %v", body, err)
 	}
 
@@ -123,7 +123,16 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 		return ""
 	}
 	deepID := studyIDByTitle("Deep learning weed detection")
-	hypID := studyIDByTitle("Hyperspectral weed discrimination")
+	hypID := studyIDByTitle("Hyperspectral weed discrimination.")
+	var candidateID string
+	for _, study := range snapshot.Studies {
+		if title := study.Records[0].Title; title != nil && *title == "Hyperspectral weed discrimination" {
+			candidateID = study.ID
+		}
+	}
+	if candidateID == "" || candidateID == hypID {
+		t.Fatal("expected separate candidate study")
+	}
 	semID := studyIDByTitle("Semantic segmentation")
 	droneID := studyIDByTitle("Drone crop scouting")
 	fieldID := studyIDByTitle("Field notes on grass weed pressure")
@@ -266,7 +275,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 		t.Fatalf("collect after steps: %d %s", status, body)
 	}
 	reasons := reasonByStudy(parseRefusals(body))
-	if reasons[hypID] != "undecided" || reasons[semID] != "undecided" || reasons[fieldID] != "undecided" || len(reasons) != 3 {
+	if reasons[hypID] != "undecided" || reasons[semID] != "undecided" || reasons[fieldID] != "undecided" || reasons[candidateID] != "undecided" || len(reasons) != 4 {
 		t.Fatalf("collect refusals after steps: %v body=%s", reasons, body)
 	}
 
@@ -322,6 +331,8 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 	for _, payload := range []struct {
 		study, key, seatId, outcome, reason string
 	}{
+		{candidateID, "candidate-a", seatA, "MAYBE", ""},
+		{candidateID, "candidate-b", seatB, "MAYBE", ""},
 		{semID, "sem-a", seatA, "INCLUDE", ""},
 		{semID, "sem-b", seatB, "INCLUDE", ""},
 		{droneID, "drone-b", seatB, "MAYBE", ""},
@@ -351,7 +362,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 	for _, f := range collection.Finals {
 		finalByStudy[f.StudyID] = f
 	}
-	if len(finalByStudy) != 5 {
+	if len(finalByStudy) != 6 {
 		t.Fatalf("finals: %+v", collection.Finals)
 	}
 	deepFinal := finalByStudy[deepID]
@@ -363,6 +374,9 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 	if hypFinal.Outcome != "INCLUDE" || hypFinal.Source != "adjudication" || len(hypFinal.ParentIDs) != 2 ||
 		!(containsStr(hypFinal.ParentIDs, hypA.ID) && containsStr(hypFinal.ParentIDs, hypB.ID)) {
 		t.Fatalf("hyp final: %+v", hypFinal)
+	}
+	if finalByStudy[candidateID].Outcome != "MAYBE" {
+		t.Fatal("candidate inherited adjudication")
 	}
 	if finalByStudy[droneID].Outcome != "MAYBE" || finalByStudy[droneID].Source != "consensus" {
 		t.Fatalf("drone final: %+v", finalByStudy[droneID])
@@ -385,7 +399,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 	// GET collection.
 	status, body = get(batchBase + "/collection")
 	_ = json.Unmarshal(body, &replayColl)
-	if status != 200 || replayColl.ID != collection.ID || len(replayColl.Finals) != 5 {
+	if status != 200 || replayColl.ID != collection.ID || len(replayColl.Finals) != 6 {
 		t.Fatalf("get collection: %d %s", status, body)
 	}
 	// Votes after collection are refused.

@@ -176,6 +176,7 @@ export type AssistancePromptInput = {
 };
 export type AssistancePrompt = { prompt: string; version: string };
 export type CorpusRecord = {
+    occurrence_ref: string;
     id: string;
     source_id: string;
     position: number;
@@ -188,8 +189,10 @@ export type CorpusRecord = {
     pubmed_id?: string | null;
     abstract?: string | null;
 };
-export type CorpusDiagnostic = { line: number; code: string; message: string };
+export type CorpusDiagnostic = { position: number; line: number; code: string; message: string };
 export type CorpusSource = {
+    parser_version: string;
+    discovery_run_id?: string;
     id: string;
     review_id: string;
     label: string;
@@ -205,14 +208,27 @@ export type CorpusSource = {
     diagnostics: CorpusDiagnostic[];
 };
 export type CorpusStudy = {
+    abstract_from?: string;
     id?: string;
     representative_record_id: string;
     display_abstract?: string | null;
     rule: string;
     records: CorpusRecord[];
 };
-export type CorpusPreview = { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[] };
-export type CorpusSnapshot = {
+export type CorpusMatching = {
+    parser_version: string;
+    match_profile: string;
+    max_candidates: number;
+    candidates_truncated: boolean;
+    candidates: {
+        left: string;
+        right: string;
+        evidence: { rule: string; identifier?: string; title?: string; first_author?: string; year_delta: number }[];
+        conflicts: string[];
+    }[];
+};
+export type CorpusPreview = CorpusMatching & { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[] };
+export type CorpusSnapshot = CorpusMatching & {
     id: string;
     review_id: string;
     protocol_fingerprint: string;

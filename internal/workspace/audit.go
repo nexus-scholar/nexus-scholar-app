@@ -77,7 +77,7 @@ func verifyAuditSnapshot(ctx context.Context, tx *sql.Tx, workspaceID string, fu
 		if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 			return result, err
 		}
-		if version < workspaceSchemaV1 || version > workspaceSchemaChases {
+		if version < workspaceSchemaV1 || version > workspaceSchemaCorpusMatch {
 			return result, auditFailure("unsupported_schema", 0, "")
 		}
 		for _, table := range []string{"previews", "reviews", "protocol_versions", "confirmation_requests"} {
@@ -149,6 +149,18 @@ func verifyAuditSnapshot(ctx context.Context, tx *sql.Tx, workspaceID string, fu
 				return result, err
 			}
 			if (version >= workspaceSchemaChases && count != 1) || (version < workspaceSchemaChases && count != 0) {
+				return result, auditFailure("schema_mismatch", 0, "")
+			}
+		}
+		for table, column := range map[string]string{
+			"corpus_sources": "parser_version", "corpus_records": "identifiers", "corpus_diagnostics": "position",
+			"corpus_snapshots": "matching", "corpus_studies": "abstract_from",
+		} {
+			var present bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_table_info(?) WHERE name=?)`, table, column).Scan(&present); err != nil {
+				return result, err
+			}
+			if present != (version >= workspaceSchemaCorpusMatch) {
 				return result, auditFailure("schema_mismatch", 0, "")
 			}
 		}

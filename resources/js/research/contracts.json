@@ -17,6 +17,11 @@
     "event_id": "EVT-0123456789abcdef0123456789abcdef"
   },
   "corpus_preview": {
+    "parser_version": "github.com/nexus-scholar/scholar-corpus@v0.1.1",
+    "match_profile": "corpus-match-v1",
+    "max_candidates": 10000,
+    "candidates": [],
+    "candidates_truncated": false,
     "preview_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
     "record_count": 1,
     "study_count": 1,
@@ -27,6 +32,7 @@
         "rule": "singleton",
         "records": [
           {
+            "occurrence_ref": "00000000000000000001:00000000000000000001",
             "id": "REC-1",
             "source_id": "SRC-1",
             "position": 1,

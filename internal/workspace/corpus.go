@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"app/internal/corpus"
+	"github.com/nexus-scholar/scholar-corpus/corpus"
 	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
@@ -29,15 +29,17 @@ var (
 
 const MaxCorpusSourceBytes = 16 << 20
 
-const corpusDedupAlgorithmVersion = corpus.DedupAlgorithmVersion
+const corpusDedupAlgorithmVersion = corpus.MatchProfileVersion
 
 type CorpusDiagnostic struct {
-	Line    int    `json:"line"`
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Position int    `json:"position"`
+	Line     int    `json:"line"`
+	Code     string `json:"code"`
+	Message  string `json:"message"`
 }
 
 type CorpusRecord struct {
+	OccurrenceRef      string   `json:"occurrence_ref"`
 	ID                 string   `json:"id"`
 	SourceID           string   `json:"source_id"`
 	Position           int      `json:"position"`
@@ -52,6 +54,7 @@ type CorpusRecord struct {
 }
 
 type CorpusSource struct {
+	ParserVersion  string             `json:"parser_version"`
 	ID             string             `json:"id"`
 	ReviewID       string             `json:"review_id"`
 	Label          string             `json:"label"`
@@ -69,6 +72,7 @@ type CorpusSource struct {
 }
 
 type CorpusStudy struct {
+	AbstractFrom           string         `json:"abstract_from,omitempty"`
 	ID                     string         `json:"id"`
 	SnapshotID             string         `json:"snapshot_id,omitempty"`
 	RepresentativeRecordID string         `json:"representative_record_id"`
@@ -78,6 +82,7 @@ type CorpusStudy struct {
 }
 
 type CorpusPreview struct {
+	CorpusMatching
 	PreviewDigest string        `json:"preview_digest"`
 	RecordCount   int           `json:"record_count"`
 	StudyCount    int           `json:"study_count"`
@@ -85,6 +90,7 @@ type CorpusPreview struct {
 }
 
 type CorpusSnapshot struct {
+	CorpusMatching
 	ID                    string        `json:"id"`
 	ReviewID              string        `json:"review_id"`
 	ProtocolFingerprint   string        `json:"protocol_fingerprint"`
@@ -214,10 +220,6 @@ func (s *Store) stageSource(ctx context.Context, actor, workspaceID, reviewID, k
 	if len(content) > MaxCorpusSourceBytes {
 		return CorpusSource{}, ErrCorpusTooLarge
 	}
-	parsed, err := corpus.Parse(fileName, content)
-	if err != nil {
-		return CorpusSource{}, err
-	}
 	contentDigest := digest(content)
 	request := map[string]any{
 		"review_id": reviewID, "label": label, "file_name": fileName, "content_sha256": contentDigest,
@@ -260,7 +262,14 @@ func (s *Store) stageSource(ctx context.Context, actor, workspaceID, reviewID, k
 	if !errors.Is(err, sql.ErrNoRows) {
 		return CorpusSource{}, err
 	}
+	parsed, err := corpus.Parse(fileName, content)
+	if err != nil {
+		return CorpusSource{}, err
+	}
 	if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
+		return CorpusSource{}, err
+	}
+	if err = checkCorpusParser(ctx, tx, reviewID); err != nil {
 		return CorpusSource{}, err
 	}
 	var accepted int
@@ -279,43 +288,43 @@ func (s *Store) stageSource(ctx context.Context, actor, workspaceID, reviewID, k
 		return CorpusSource{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_sources(id,review_id,label,format,file_name,original_bytes,sha256,byte_size,staging_seq,discovery_run_id,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		sourceID, reviewID, label, parsed.Format, fileName, content, contentDigest, len(content), stagingSeq, discoveryRunID, actor, now); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_sources(id,review_id,label,format,file_name,original_bytes,sha256,byte_size,staging_seq,discovery_run_id,created_by,created_at,parser_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		sourceID, reviewID, label, parsed.Format, fileName, content, contentDigest, len(content), stagingSeq, discoveryRunID, actor, now, corpusParserVersion); err != nil {
 		return CorpusSource{}, err
 	}
 	records := make([]CorpusRecord, 0, len(parsed.Records))
-	for _, record := range parsed.Records {
+	for _, input := range parsed.Records {
+		record := projectRecord(input, stagingSeq)
+		identifiers, _ := json.Marshal(input.Identifiers)
 		recordID, err := newID("REC-")
 		if err != nil {
 			return CorpusSource{}, err
 		}
 		authorsRaw, _ := json.Marshal(record.Authors)
-		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_records(id,source_id,position,title,authors,first_author_surname,year,doi_original,doi_normalized,pubmed_id,abstract) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-			recordID, sourceID, record.Position, nullString(record.Title), string(authorsRaw), nullString(record.FirstAuthorSurname), nullInt(record.Year), nullString(record.DOIOriginal), nullString(record.DOINormalized), nullString(record.PubmedID), nullString(record.Abstract)); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_records(id,source_id,position,title,authors,first_author_surname,year,doi_original,doi_normalized,pubmed_id,abstract,identifiers) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			recordID, sourceID, record.Position, nullString(record.Title), string(authorsRaw), nullString(record.FirstAuthorSurname), nullInt(record.Year), nullString(record.DOIOriginal), nullString(record.DOINormalized), nullString(record.PubmedID), nullString(record.Abstract), identifiers); err != nil {
 			return CorpusSource{}, err
 		}
-		records = append(records, CorpusRecord{
-			ID: recordID, SourceID: sourceID, Position: record.Position, Title: record.Title,
-			Authors: record.Authors, FirstAuthorSurname: record.FirstAuthorSurname, Year: record.Year,
-			DOIOriginal: record.DOIOriginal, DOINormalized: record.DOINormalized, PubmedID: record.PubmedID, Abstract: record.Abstract,
-		})
+		record.ID, record.SourceID = recordID, sourceID
+		records = append(records, record)
 	}
 	diagnostics := make([]CorpusDiagnostic, 0, len(parsed.Diagnostics))
 	for _, diagnostic := range parsed.Diagnostics {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_diagnostics(source_id,line,code,message) VALUES(?,?,?,?)`, sourceID, diagnostic.Line, diagnostic.Code, diagnostic.Message); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_diagnostics(source_id,line,code,message,position) VALUES(?,?,?,?,?)`, sourceID, diagnostic.Line, diagnostic.Code, diagnostic.Message, diagnostic.Position); err != nil {
 			return CorpusSource{}, err
 		}
-		diagnostics = append(diagnostics, CorpusDiagnostic{Line: diagnostic.Line, Code: diagnostic.Code, Message: diagnostic.Message})
+		diagnostics = append(diagnostics, CorpusDiagnostic{Position: diagnostic.Position, Line: diagnostic.Line, Code: diagnostic.Code, Message: diagnostic.Message})
 	}
 	result := CorpusSource{
-		ID: sourceID, ReviewID: reviewID, Label: label, Format: parsed.Format, FileName: fileName,
+		ParserVersion: corpusParserVersion,
+		ID:            sourceID, ReviewID: reviewID, Label: label, Format: parsed.Format, FileName: fileName,
 		SHA256: contentDigest, ByteSize: int64(len(content)), StagingSeq: stagingSeq,
 		DiscoveryRunID: discoveryRunID, CreatedBy: actor, CreatedAt: now,
 		RecordCount: len(records), Records: records, Diagnostics: diagnostics,
 	}
 	payload := map[string]any{
 		"review_id": reviewID, "format": parsed.Format, "record_count": len(records),
-		"diagnostic_count": len(diagnostics), "sha256": contentDigest, "byte_size": len(content), "staging_seq": stagingSeq,
+		"parser_version": corpusParserVersion, "diagnostic_count": len(diagnostics), "sha256": contentDigest, "byte_size": len(content), "staging_seq": stagingSeq,
 	}
 	if discoveryRunID != "" {
 		payload["discovery_run_id"] = discoveryRunID
@@ -448,21 +457,27 @@ func writeRISField(b *strings.Builder, tag, value string) {
 }
 
 type corpusRecordRow struct {
-	record     CorpusRecord
-	sourceSHA  string
-	stagingSeq int
+	record      CorpusRecord
+	identifiers []corpus.Identifier
+	stagingSeq  int
 }
 
-const corpusRecordColumns = `r.id,r.source_id,r.position,r.title,r.authors,r.first_author_surname,r.year,r.doi_original,r.doi_normalized,r.pubmed_id,r.abstract,s.sha256,s.staging_seq`
+const corpusRecordColumns = `r.id,r.source_id,r.position,r.title,r.authors,r.first_author_surname,r.year,r.doi_original,r.doi_normalized,r.pubmed_id,r.abstract,r.identifiers,s.staging_seq`
 
 func scanCorpusRecordRow(scanner interface{ Scan(...any) error }) (corpusRecordRow, error) {
 	var row corpusRecordRow
 	var title, surname, doiOrig, doiNorm, pubmed, abstract sql.NullString
 	var year sql.NullInt64
-	var authorsRaw []byte
-	err := scanner.Scan(&row.record.ID, &row.record.SourceID, &row.record.Position, &title, &authorsRaw, &surname, &year, &doiOrig, &doiNorm, &pubmed, &abstract, &row.sourceSHA, &row.stagingSeq)
+	var authorsRaw, identifiers []byte
+	err := scanner.Scan(&row.record.ID, &row.record.SourceID, &row.record.Position, &title, &authorsRaw, &surname, &year, &doiOrig, &doiNorm, &pubmed, &abstract, &identifiers, &row.stagingSeq)
 	if err != nil {
 		return row, err
+	}
+	if identifiers != nil {
+		if json.Unmarshal(identifiers, &row.identifiers) != nil {
+			return row, ErrUnavailable
+		}
+		row.record.OccurrenceRef = occurrenceRef(row.stagingSeq, row.record.Position)
 	}
 	row.record.Title = strFromNull(title)
 	row.record.FirstAuthorSurname = strFromNull(surname)
@@ -473,7 +488,9 @@ func scanCorpusRecordRow(scanner interface{ Scan(...any) error }) (corpusRecordR
 	row.record.Abstract = strFromNull(abstract)
 	row.record.Authors = []string{}
 	if len(authorsRaw) > 0 {
-		_ = json.Unmarshal(authorsRaw, &row.record.Authors)
+		if json.Unmarshal(authorsRaw, &row.record.Authors) != nil {
+			return row, ErrUnavailable
+		}
 	}
 	return row, nil
 }
@@ -514,14 +531,14 @@ func (s *Store) ListCorpusSources(ctx context.Context, actor, workspaceID, revie
 	if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,review_id,label,format,file_name,sha256,byte_size,staging_seq,discovery_run_id,created_by,created_at FROM corpus_sources WHERE review_id=? ORDER BY staging_seq`, reviewID)
+	rows, err := tx.QueryContext(ctx, `SELECT id,review_id,label,format,file_name,sha256,byte_size,staging_seq,discovery_run_id,created_by,created_at,parser_version FROM corpus_sources WHERE review_id=? ORDER BY staging_seq`, reviewID)
 	if err != nil {
 		return nil, err
 	}
 	sources := []CorpusSource{}
 	for rows.Next() {
 		var source CorpusSource
-		if err = rows.Scan(&source.ID, &source.ReviewID, &source.Label, &source.Format, &source.FileName, &source.SHA256, &source.ByteSize, &source.StagingSeq, &source.DiscoveryRunID, &source.CreatedBy, &source.CreatedAt); err != nil {
+		if err = rows.Scan(&source.ID, &source.ReviewID, &source.Label, &source.Format, &source.FileName, &source.SHA256, &source.ByteSize, &source.StagingSeq, &source.DiscoveryRunID, &source.CreatedBy, &source.CreatedAt, &source.ParserVersion); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -553,13 +570,13 @@ func (s *Store) ListCorpusSources(ctx context.Context, actor, workspaceID, revie
 		}
 		recordRows.Close()
 		sources[i].RecordCount = len(sources[i].Records)
-		diagRows, err := tx.QueryContext(ctx, `SELECT line,code,message FROM corpus_diagnostics WHERE source_id=? ORDER BY line,rowid`, sources[i].ID)
+		diagRows, err := tx.QueryContext(ctx, `SELECT line,code,message,position FROM corpus_diagnostics WHERE source_id=? ORDER BY line,rowid`, sources[i].ID)
 		if err != nil {
 			return nil, err
 		}
 		for diagRows.Next() {
 			var diagnostic CorpusDiagnostic
-			if err = diagRows.Scan(&diagnostic.Line, &diagnostic.Code, &diagnostic.Message); err != nil {
+			if err = diagRows.Scan(&diagnostic.Line, &diagnostic.Code, &diagnostic.Message, &diagnostic.Position); err != nil {
 				diagRows.Close()
 				return nil, err
 			}
@@ -577,66 +594,6 @@ func (s *Store) ListCorpusSources(ctx context.Context, actor, workspaceID, revie
 	return sources, nil
 }
 
-func dedupInputs(rows []corpusRecordRow) []corpus.DedupRecord {
-	inputs := make([]corpus.DedupRecord, len(rows))
-	for i, row := range rows {
-		inputs[i] = corpus.DedupRecord{
-			Record: corpus.Record{
-				Position: row.record.Position, Title: row.record.Title, Authors: row.record.Authors,
-				FirstAuthorSurname: row.record.FirstAuthorSurname, Year: row.record.Year,
-				DOIOriginal: row.record.DOIOriginal, DOINormalized: row.record.DOINormalized,
-				PubmedID: row.record.PubmedID, Abstract: row.record.Abstract,
-			},
-			SourceSHA256: row.sourceSHA,
-		}
-	}
-	return inputs
-}
-
-func previewFromClusters(rows []corpusRecordRow, clusters []corpus.Cluster) CorpusPreview {
-	preview := CorpusPreview{RecordCount: len(rows), StudyCount: len(clusters), Studies: []CorpusStudy{}}
-	for _, cluster := range clusters {
-		study := CorpusStudy{
-			RepresentativeRecordID: rows[cluster.RepresentativeIndex].record.ID,
-			DisplayAbstract:        cluster.DisplayAbstract,
-			Rule:                   cluster.Rule,
-			Records:                []CorpusRecord{},
-		}
-		for _, idx := range cluster.Indexes {
-			study.Records = append(study.Records, rows[idx].record)
-		}
-		preview.Studies = append(preview.Studies, study)
-	}
-	return preview
-}
-
-// Bind the visible studies and every staged source, including files with no usable records.
-func corpusPreviewDigest(ctx context.Context, tx *sql.Tx, reviewID, protocol string, studies []CorpusStudy) (string, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,sha256 FROM corpus_sources WHERE review_id=? ORDER BY staging_seq", reviewID)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	var sources [][2]string
-	for rows.Next() {
-		var source [2]string
-		if err := rows.Scan(&source[0], &source[1]); err != nil {
-			return "", err
-		}
-		sources = append(sources, source)
-	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	raw, err := json.Marshal([]any{reviewID, protocol, corpusDedupAlgorithmVersion, sources, studies})
-	if err != nil {
-		return "", err
-	}
-	return "sha256:" + digest(raw), nil
-}
-
-// PreviewCorpus computes deduplication clusters from staged records without
-// persisting any snapshot.
 func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID string) (CorpusPreview, error) {
 	db, err := s.draftDB(ctx, actor, workspaceID)
 	if err != nil {
@@ -659,8 +616,7 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 	if err != nil {
 		return CorpusPreview{}, err
 	}
-	preview := previewFromClusters(rows, corpus.Dedup(dedupInputs(rows)))
-	preview.PreviewDigest, err = corpusPreviewDigest(ctx, tx, reviewID, protocol, preview.Studies)
+	preview, _, err := matchCorpus(ctx, tx, reviewID, protocol, rows)
 	if err != nil {
 		return CorpusPreview{}, err
 	}
@@ -696,31 +652,37 @@ func (s *Store) GetCorpusSnapshot(ctx context.Context, actor, workspaceID, revie
 
 func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (CorpusSnapshot, error) {
 	var snapshot CorpusSnapshot
-	err := tx.QueryRowContext(ctx, `SELECT id,review_id,protocol_fingerprint,protocol_version,dedup_algorithm_version,record_count,study_count,fingerprint,created_by,created_at FROM corpus_snapshots WHERE review_id=?`, reviewID).
-		Scan(&snapshot.ID, &snapshot.ReviewID, &snapshot.ProtocolFingerprint, &snapshot.ProtocolVersion, &snapshot.DedupAlgorithmVersion, &snapshot.RecordCount, &snapshot.StudyCount, &snapshot.Fingerprint, &snapshot.CreatedBy, &snapshot.CreatedAt)
+	var matching []byte
+	err := tx.QueryRowContext(ctx, `SELECT id,review_id,protocol_fingerprint,protocol_version,dedup_algorithm_version,record_count,study_count,fingerprint,created_by,created_at,matching FROM corpus_snapshots WHERE review_id=?`, reviewID).
+		Scan(&snapshot.ID, &snapshot.ReviewID, &snapshot.ProtocolFingerprint, &snapshot.ProtocolVersion, &snapshot.DedupAlgorithmVersion, &snapshot.RecordCount, &snapshot.StudyCount, &snapshot.Fingerprint, &snapshot.CreatedBy, &snapshot.CreatedAt, &matching)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CorpusSnapshot{}, ErrCorpusNotAccepted
 	}
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
+	if len(matching) > 0 {
+		if json.Unmarshal(matching, &snapshot.CorpusMatching) != nil {
+			return CorpusSnapshot{}, ErrUnavailable
+		}
+	} else if snapshot.DedupAlgorithmVersion == corpusDedupAlgorithmVersion {
+		return CorpusSnapshot{}, ErrUnavailable
+	}
 	snapshot.Studies = []CorpusStudy{}
-	studyRows, err := tx.QueryContext(ctx, `SELECT st.id,st.representative_record_id,st.display_abstract FROM corpus_studies st JOIN corpus_records rep ON rep.id=st.representative_record_id JOIN corpus_sources s ON s.id=rep.source_id WHERE st.snapshot_id=? ORDER BY s.staging_seq,rep.position`, snapshot.ID)
+	studyRows, err := tx.QueryContext(ctx, `SELECT st.id,st.representative_record_id,st.display_abstract,st.abstract_from FROM corpus_studies st JOIN corpus_records rep ON rep.id=st.representative_record_id JOIN corpus_sources s ON s.id=rep.source_id WHERE st.snapshot_id=? ORDER BY s.staging_seq,rep.position`, snapshot.ID)
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
-	var studyIDs []string
 	for studyRows.Next() {
 		var study CorpusStudy
 		var abstract sql.NullString
-		if err = studyRows.Scan(&study.ID, &study.RepresentativeRecordID, &abstract); err != nil {
+		if err = studyRows.Scan(&study.ID, &study.RepresentativeRecordID, &abstract, &study.AbstractFrom); err != nil {
 			studyRows.Close()
 			return CorpusSnapshot{}, err
 		}
 		study.SnapshotID = snapshot.ID
 		study.DisplayAbstract = strFromNull(abstract)
 		study.Records = []CorpusRecord{}
-		studyIDs = append(studyIDs, study.ID)
 		snapshot.Studies = append(snapshot.Studies, study)
 	}
 	if err = studyRows.Err(); err != nil {
@@ -729,7 +691,7 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 	}
 	studyRows.Close()
 	for i := range snapshot.Studies {
-		memberRows, err := tx.QueryContext(ctx, `SELECT r.id,r.source_id,r.position,r.title,r.authors,r.first_author_surname,r.year,r.doi_original,r.doi_normalized,r.pubmed_id,r.abstract,s.sha256,s.staging_seq,m.rule FROM corpus_study_records m JOIN corpus_records r ON r.id=m.record_id JOIN corpus_sources s ON s.id=r.source_id WHERE m.study_id=? ORDER BY s.staging_seq,r.position`, snapshot.Studies[i].ID)
+		memberRows, err := tx.QueryContext(ctx, `SELECT r.id,r.source_id,r.position,r.title,r.authors,r.first_author_surname,r.year,r.doi_original,r.doi_normalized,r.pubmed_id,r.abstract,s.staging_seq,m.rule FROM corpus_study_records m JOIN corpus_records r ON r.id=m.record_id JOIN corpus_sources s ON s.id=r.source_id WHERE m.study_id=? ORDER BY s.staging_seq,r.position`, snapshot.Studies[i].ID)
 		if err != nil {
 			return CorpusSnapshot{}, err
 		}
@@ -738,10 +700,9 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 			var title, surname, doiOrig, doiNorm, pubmed, abstract sql.NullString
 			var year sql.NullInt64
 			var authorsRaw []byte
-			var sourceSHA string
 			var stagingSeq int
 			var rule string
-			if err = memberRows.Scan(&record.ID, &record.SourceID, &record.Position, &title, &authorsRaw, &surname, &year, &doiOrig, &doiNorm, &pubmed, &abstract, &sourceSHA, &stagingSeq, &rule); err != nil {
+			if err = memberRows.Scan(&record.ID, &record.SourceID, &record.Position, &title, &authorsRaw, &surname, &year, &doiOrig, &doiNorm, &pubmed, &abstract, &stagingSeq, &rule); err != nil {
 				memberRows.Close()
 				return CorpusSnapshot{}, err
 			}
@@ -756,8 +717,9 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 			if len(authorsRaw) > 0 {
 				_ = json.Unmarshal(authorsRaw, &record.Authors)
 			}
-			_ = sourceSHA
-			_ = stagingSeq
+			if snapshot.ParserVersion != "" {
+				record.OccurrenceRef = occurrenceRef(stagingSeq, record.Position)
+			}
 			// All members of one study share its cluster rule.
 			snapshot.Studies[i].Rule = rule
 			snapshot.Studies[i].Records = append(snapshot.Studies[i].Records, record)
@@ -840,18 +802,16 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if len(rows) == 0 {
 		return CorpusSnapshot{}, ErrCorpusEmpty
 	}
-	inputs := dedupInputs(rows)
-	clusters := corpus.Dedup(inputs)
-	current, err := corpusPreviewDigest(ctx, tx, reviewID, protocol.Fingerprint, previewFromClusters(rows, clusters).Studies)
+	preview, fingerprint, err := matchCorpus(ctx, tx, reviewID, protocol.Fingerprint, rows)
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
-	if current != previewDigest {
+	if preview.PreviewDigest != previewDigest {
 		return CorpusSnapshot{}, ErrCorpusPreviewStale
 	}
 	existing, existingErr := readCorpusSnapshot(ctx, tx, reviewID)
 	if existingErr == nil {
-		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion {
+		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion || existing.Fingerprint != fingerprint {
 			return CorpusSnapshot{}, ErrCorpusAlreadyAccepted
 		}
 		response, err := json.Marshal(existing)
@@ -869,48 +829,49 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if !errors.Is(existingErr, ErrCorpusNotAccepted) {
 		return CorpusSnapshot{}, existingErr
 	}
-	fingerprint := corpus.SnapshotFingerprint(protocol.Fingerprint, inputs, clusters)
+	matching, err := json.Marshal(preview.CorpusMatching)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
 	snapshotID, err := newID("SNP-")
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_snapshots(id,review_id,protocol_fingerprint,protocol_version,dedup_algorithm_version,record_count,study_count,fingerprint,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		snapshotID, reviewID, protocol.Fingerprint, protocol.Confirmation.ProtocolVersion, corpusDedupAlgorithmVersion, len(rows), len(clusters), fingerprint, actor, now); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_snapshots(id,review_id,protocol_fingerprint,protocol_version,dedup_algorithm_version,record_count,study_count,fingerprint,created_by,created_at,matching) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		snapshotID, reviewID, protocol.Fingerprint, protocol.Confirmation.ProtocolVersion, corpusDedupAlgorithmVersion, len(rows), preview.StudyCount, fingerprint, actor, now, matching); err != nil {
 		return CorpusSnapshot{}, err
 	}
 	snapshot := CorpusSnapshot{
-		ID: snapshotID, ReviewID: reviewID, ProtocolFingerprint: protocol.Fingerprint,
+		CorpusMatching: preview.CorpusMatching,
+		ID:             snapshotID, ReviewID: reviewID, ProtocolFingerprint: protocol.Fingerprint,
 		ProtocolVersion: protocol.Confirmation.ProtocolVersion, DedupAlgorithmVersion: corpusDedupAlgorithmVersion,
-		RecordCount: len(rows), StudyCount: len(clusters), Fingerprint: fingerprint,
+		RecordCount: len(rows), StudyCount: preview.StudyCount, Fingerprint: fingerprint,
 		CreatedBy: actor, CreatedAt: now, Studies: []CorpusStudy{},
 	}
-	for _, cluster := range clusters {
+	for _, study := range preview.Studies {
 		studyID, err := newID("STY-")
 		if err != nil {
 			return CorpusSnapshot{}, err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_studies(id,snapshot_id,representative_record_id,display_abstract) VALUES(?,?,?,?)`,
-			studyID, snapshotID, rows[cluster.RepresentativeIndex].record.ID, nullString(cluster.DisplayAbstract)); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_studies(id,snapshot_id,representative_record_id,display_abstract,abstract_from) VALUES(?,?,?,?,?)`,
+			studyID, snapshotID, study.RepresentativeRecordID, nullString(study.DisplayAbstract), study.AbstractFrom); err != nil {
 			return CorpusSnapshot{}, err
 		}
-		study := CorpusStudy{
-			ID: studyID, SnapshotID: snapshotID,
-			RepresentativeRecordID: rows[cluster.RepresentativeIndex].record.ID,
-			DisplayAbstract:        cluster.DisplayAbstract, Rule: cluster.Rule, Records: []CorpusRecord{},
-		}
-		for _, idx := range cluster.Indexes {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_study_records(snapshot_id,study_id,record_id,rule) VALUES(?,?,?,?)`, snapshotID, studyID, rows[idx].record.ID, cluster.Rule); err != nil {
+		study.ID, study.SnapshotID = studyID, snapshotID
+		for _, member := range study.Records {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_study_records(snapshot_id,study_id,record_id,rule) VALUES(?,?,?,?)`, snapshotID, studyID, member.ID, study.Rule); err != nil {
 				return CorpusSnapshot{}, err
 			}
-			study.Records = append(study.Records, rows[idx].record)
 		}
 		snapshot.Studies = append(snapshot.Studies, study)
 	}
 	if err = appendWorkspaceAudit(ctx, tx, workspaceID, actor, "corpus_snapshot", snapshotID, "corpus_accept", map[string]any{
 		"review_id": reviewID, "protocol_fingerprint": protocol.Fingerprint,
 		"dedup_algorithm_version": corpusDedupAlgorithmVersion,
-		"record_count":            len(rows), "study_count": len(clusters), "fingerprint": fingerprint,
+		"parser_version":          corpusParserVersion, "max_candidates": preview.MaxCandidates,
+		"candidate_count": len(preview.Candidates), "candidates_truncated": preview.CandidatesTruncated,
+		"record_count": len(rows), "study_count": preview.StudyCount, "fingerprint": fingerprint,
 	}); err != nil {
 		return CorpusSnapshot{}, err
 	}

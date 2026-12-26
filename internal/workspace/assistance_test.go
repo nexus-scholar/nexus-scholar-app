@@ -717,8 +717,8 @@ func TestAssistanceBackupRestorePreservesRunsAndDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if inspection.SchemaVersion != workspaceSchemaChases {
-		t.Fatalf("restored schema version = %d, want %d", inspection.SchemaVersion, workspaceSchemaChases)
+	if inspection.SchemaVersion != workspaceSchemaCorpusMatch {
+		t.Fatalf("restored schema version = %d, want %d", inspection.SchemaVersion, workspaceSchemaCorpusMatch)
 	}
 	if _, err := receiver.ConfirmRestore(ctx, receiverActor, inspection.RestoreID, inspection.ManifestDigest); err != nil {
 		t.Fatal(err)

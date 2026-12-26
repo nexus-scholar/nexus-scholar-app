@@ -5,9 +5,9 @@ import (
 	"io"
 	"net/http"
 
-	"app/internal/corpus"
 	"app/internal/localauth"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-corpus/corpus"
 
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
@@ -166,6 +166,8 @@ func corpusError(err error) *web.Response {
 	switch {
 	case errors.As(err, &invalid):
 		return problem(http.StatusUnprocessableEntity, "INVALID_CORPUS", invalid.Field, invalid.Message)
+	case errors.Is(err, workspace.ErrCorpusParser):
+		return problem(http.StatusConflict, "CORPUS_PARSER_MISMATCH", "", "This review contains sources from a different parser. Start a new review to import them.")
 	case errors.Is(err, workspace.ErrCorpusAlreadyAccepted):
 		return problem(http.StatusConflict, "CORPUS_ALREADY_ACCEPTED", "", "The corpus for this review has already been accepted; staged sources are frozen.")
 	case errors.Is(err, workspace.ErrCorpusReviewNotConfirmed):

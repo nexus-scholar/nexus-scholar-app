@@ -348,7 +348,7 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 		t.Fatalf("staged source: %s %v", body, err)
 	}
 	if len(source.Records) != 1 || source.Records[0].Title == nil || *source.Records[0].Title != "Review-scoped result" ||
-		source.Records[0].DOINormalized == nil || *source.Records[0].DOINormalized != "10.1/two" ||
+		source.Records[0].DOIOriginal == nil || *source.Records[0].DOIOriginal != "10.1/two" || source.Records[0].DOINormalized != nil ||
 		source.Records[0].Year == nil || *source.Records[0].Year != 2023 {
 		t.Fatalf("staged records lost provider fields: %+v", source.Records)
 	}
