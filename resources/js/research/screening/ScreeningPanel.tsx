@@ -93,15 +93,18 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
             const seq = ++loadSeq.current;
             const query = `?seat=${encodeURIComponent(seatValue)}&adjudicator=${adjudicatorValue ? 1 : 0}`;
             const next = await request<ScreeningBatch>(`${screeningPath}/${encodeURIComponent(batchID)}${query}`);
-            if (seq === loadSeq.current) setBatch(next);
             try {
                 const nextCollection = await request<ScreeningCollection>(
                     `${screeningPath}/${encodeURIComponent(batchID)}/collection`,
                 );
-                if (seq === loadSeq.current) setCollection(nextCollection);
-            } catch {
-                if (seq === loadSeq.current) setCollection(null);
+                if (seq === loadSeq.current) {
+                    setCollection(nextCollection);
+                    setView('all');
+                }
+            } catch (error) {
+                if ((error as { detail?: Problem }).detail?.code !== 'RESOURCE_NOT_FOUND') throw error;
             }
+            if (seq === loadSeq.current) setBatch(next);
             return next;
         },
         [screeningPath],
@@ -142,11 +145,11 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
     );
     const selected = useMemo(() => {
         if (selectedId) {
-            const match = studies.find((study) => study.id === selectedId);
+            const match = viewItems.find((study) => study.id === selectedId);
             if (match) return match;
         }
         return viewItems[0] ?? null;
-    }, [studies, selectedId, viewItems]);
+    }, [selectedId, viewItems]);
     const viewLabel = queueViews.find((entry) => entry.key === view)?.label ?? 'All';
     const selectedDraft = selected ? (drafts[selected.id] ?? emptyDraft) : emptyDraft;
 
@@ -214,9 +217,8 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
         setFailure(null);
         try {
             const created = await request<ScreeningBatch>(screeningPath, 'POST', '{}', key());
-            setBatch(created);
-            const loaded = await reload(created.id, seat, adjudicator);
-            setSelectedId(loaded.studies?.[0]?.id ?? null);
+            await reload(created.id, seat, adjudicator);
+            setSelectedId(null);
         } catch (error) {
             setFailure({ message: (error as Error).message });
         } finally {
@@ -421,7 +423,7 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
     }
 
     async function collect() {
-        if (!batch || busy) return;
+        if (!batch || busy || disabled || collection) return;
         setCollectOpen(false);
         setBusy(true);
         setFailure(null);
@@ -434,6 +436,7 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
                 key(),
             );
             setCollection(result);
+            setView('all');
             setLive('Screening collected.');
         } catch (error) {
             const problem = error as Error & { detail?: Problem };
@@ -571,7 +574,7 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
 
             {!batch ? (
                 <section className="rounded-xl border border-border bg-card p-5">
-                    <Eyebrow>New batch</Eyebrow>
+                    <Eyebrow>Screening batch</Eyebrow>
                     <h3 className="mt-1 font-serif text-3xl">Set up blind screening</h3>
                     <p className="mt-2 max-w-prose text-sm text-muted-foreground">
                         A screening batch is bound to the accepted corpus snapshot and the approved protocol. Each seat
@@ -579,8 +582,13 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
                     </p>
                     <Button className="mt-4" disabled={busy || disabled} onClick={() => void create()}>
                         {busy && <Spinner />}
-                        Create screening batch
+                        Open or resume screening
                     </Button>
+                    {failure && (
+                        <p role="alert" className="mt-2 text-sm text-destructive">
+                            {failure.message}
+                        </p>
+                    )}
                 </section>
             ) : (
                 <>
@@ -680,6 +688,7 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
                                 seat={seat}
                                 skipped={skipped}
                                 adjudicator={adjudicator}
+                                collected={!!collection}
                                 onView={changeView}
                                 onSelect={(studyID) => {
                                     setSelectedId(studyID);
@@ -700,6 +709,7 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
                                     ownDecided={ownDecided}
                                     adjudicated={adjudicated}
                                     total={total}
+                                    collected={!!collection}
                                     titleRef={titleRef}
                                     onPrevious={() => move(-1)}
                                     onNext={() => move(1)}
@@ -711,7 +721,6 @@ export default function ScreeningPanel({ workspace, reviewId, title, active = tr
                                     counts={counts}
                                     adjudicator={adjudicator}
                                     collected={!!collection}
-                                    onCollect={() => setCollectOpen(true)}
                                     onAdjudicator={() => toggleAdjudicator(true)}
                                     onSeat={() => seatRef.current?.focus()}
                                     onView={changeView}
@@ -880,7 +889,6 @@ function HandOff({
     counts,
     adjudicator,
     collected,
-    onCollect,
     onAdjudicator,
     onSeat,
     onView,
@@ -890,29 +898,29 @@ function HandOff({
     counts: BatchCounts;
     adjudicator: boolean;
     collected: boolean;
-    onCollect: () => void;
     onAdjudicator: () => void;
     onSeat: () => void;
     onView: (view: QueueView) => void;
 }) {
     let heading = 'This view is empty';
     let body = 'Switch views or seat to find the next study.';
-    if (view === 'need') {
+    if (collected) {
+        heading = 'Screening is sealed';
+        body = 'This collected batch is read-only. Review its decisions and sealed finals.';
+    } else if (view === 'need') {
         if (counts.total === 0) {
             heading = 'No studies in this batch';
             body =
                 'The batch is bound to an empty corpus snapshot. Collect it to seal zero finals, or accept records in Corpus first.';
         } else if (counts.need === 0) {
             heading = 'Your queue is clear';
-            body = 'Every study has a head for this seat.';
+            body = 'No studies in this view need your decision.';
             if (counts.conflicts > 0)
                 body += ` Resolve ${counts.conflicts} seat conflict${counts.conflicts === 1 ? '' : 's'} before collecting.`;
             if (counts.disagreements > 0)
                 body += ` Adjudicate ${counts.disagreements} seat disagreement${counts.disagreements === 1 ? '' : 's'}.`;
             if (counts.conflicts === 0 && counts.disagreements === 0) {
-                body += collected
-                    ? ' The screening is collected; the sealed finals are below.'
-                    : ' Collect the screening to seal the finals, or switch seat to screen blind again.';
+                body += ' Collect the screening to seal the finals, or switch seats to continue reviewing.';
             }
         }
     } else if (view === 'conflicts') {
@@ -922,9 +930,11 @@ function HandOff({
                 ? 'No seat has disagreeing current heads.'
                 : 'Open a conflicted study and supersede one of your heads with a single outcome.';
     } else if (view === 'disagreements') {
-        heading = adjudicator ? 'No disagreements' : 'Reveal both seats first';
+        heading = adjudicator ? 'No pending disagreements' : 'Reveal both seats first';
         body = adjudicator
-            ? 'The two seats currently agree, or every disagreement is adjudicated.'
+            ? counts.historicalDisagreements > 0
+                ? `${counts.historicalDisagreements} historical disagreement${counts.historicalDisagreements === 1 ? ' is' : 's are'} adjudicated.`
+                : 'The two seats currently agree.'
             : 'The adjudicator view reveals both seats’ heads before they can be compared.';
     } else if (view === 'decided') {
         heading = 'Nothing decided yet';
@@ -941,7 +951,6 @@ function HandOff({
             </h3>
             <p className="mt-2 max-w-prose text-sm text-muted-foreground">{body}</p>
             <div className="mt-4 flex flex-wrap gap-2">
-                {!collected && <Button onClick={onCollect}>Collect screening</Button>}
                 {!adjudicator && (
                     <Button variant="outline" onClick={onAdjudicator}>
                         Open adjudicator view
@@ -950,7 +959,7 @@ function HandOff({
                 <Button variant="ghost" onClick={onSeat}>
                     Switch seat
                 </Button>
-                {view !== 'need' && (
+                {!collected && view !== 'need' && (
                     <Button variant="outline" onClick={() => onView('need')}>
                         Back to need you
                     </Button>

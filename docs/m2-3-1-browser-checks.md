@@ -15,7 +15,21 @@ Playwright builds the current Go application and frontend in a temporary directo
 
 Use `npm.cmd run test:browser -- --grep "stale preview"` to isolate the two-tab journey. Failure screenshots are written under the ignored `.test-runs/playwright/` directory. Keep these local and review them before sharing.
 
-## Observations on 26 December 2026
+## M2.4a and M2.4b verification
+
+The current Playwright suite runs seven journeys. To repeat them with separate databases, use `npm.cmd run test:browser -- --repeat-each=2`.
+
+| Area | What the browser checks |
+| --- | --- |
+| NS-001 | Hold a draft request open, refuse it, then retry successfully. Creation remains disabled during the request and after failure. Deliver an older response after switching to an empty workspace and verify the correct list remains visible. |
+| NS-002 | Reload and reopen a saved title. Simulate a catalog outage, retry and verify the saved review is available without first-use instructions. |
+| NS-005 | Verify that accepting a stale preview across two tabs requires a fresh decision. |
+| NS-003 and NS-015 | Reopen through the neutral batch action. Check the same batch, three original votes, two pending records and study 4 selected. Verify that the Decided view still shows the recorded outcomes. |
+| NS-009 | Use two local seat labels. Resolve an open disagreement, verify its removal from pending work, seal the batch and reopen it read-only. The historical disagreement remains distinct from pending adjudication. |
+
+The setup button uses the existing idempotent batch operation. Switching workspaces remains an explicit researcher action after reload. The screening checks cover two seats under one local actor. They do not establish independent reviewer identity.
+
+## M2.3.1 baseline on 26 December 2026
 
 Two consecutive builds and runs in headless Edge produced the same results. Both exited 1 on NS-015. A different failure warrants investigation.
 
@@ -26,7 +40,7 @@ Two consecutive builds and runs in headless Edge produced the same results. Both
 | Screening persistence | Recorded INCLUDE, MAYBE and INCLUDE on consecutive studies. Reloaded, reopened through the current Create screening batch action and confirmed the original batch ID, three vote outcomes and two pending studies. |
 | NS-015 · Selection on resume | The pending queue started at study 4. The selected record was study 1. Voting was enabled. |
 
-## NS-015 acceptance criteria
+## NS-015 original behavior and acceptance criteria
 
 In `resources/js/research/screening/ScreeningPanel.tsx`, the creation path selects the first entry of the complete batch after reloading. The selected record can therefore fall outside the current queue. On resume, select the first eligible study in the active queue, or show the empty state when none remain. Keep the existing batch, seat and decisions. Confirm that opening an already decided record from the Decided view still works.
 
@@ -34,6 +48,6 @@ The regression waits for the Include action to become enabled. A navigation butt
 
 ## Scope and maintenance
 
-The separate `npm.cmd run test:regression` command runs the M2.2 static React checks. Those nine cases had seven known failures and two passes. The browser journeys cover persistence and exact acceptance. They do not replace checks for pending loads, misleading labels or provider eligibility.
+The separate `npm.cmd run test:regression` command runs nine React and helper checks. After M2.4a and M2.4b, six pass. NS-004 (search eligibility), NS-007 (Recon instructions) and NS-008 (AI disclosure) remain open.
 
-Playwright replaces the original custom WebSocket runner. Keep the pending-study assertion active until the selection defect is resolved.
+Playwright replaces the original custom WebSocket runner. Keep the pending-study assertion active to prevent a recurrence.

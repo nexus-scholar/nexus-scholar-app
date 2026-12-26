@@ -1,5 +1,7 @@
 # M2.2 defect register and regression baseline
 
+**M2.4a and M2.4b update.** NS-001, NS-002, NS-003, NS-009 and NS-015 now pass their targeted checks. See the [workspace and screening verification](m2-3-1-browser-checks.md) for scope and reproduction commands. The entries below describe the earlier baseline.
+
 This document preserves the pre-fix results. See the [M2.3 verification and test audit](m2-3-corpus-and-test-audit.md) for current NS-005 and NS-006 results and commands.
 
 26 December 2026 · Application commit `7c289926501c35821734233859ed5b4d786bdac5` · Branch `test/m2-2-regression-baseline`

@@ -160,7 +160,7 @@ test('NS-015 screening restores votes and opens the next pending study', async (
     await stage(app, 1, 5);
     await button(app, 'Accept corpus').click();
     await button(app, 'Open screening').click();
-    await button(app, 'Create screening batch').click();
+    await button(app, 'Open or resume screening').click();
     const batch = app
         .locator('dt')
         .filter({ hasText: /^Batch id$/ })
@@ -179,7 +179,7 @@ test('NS-015 screening restores votes and opens the next pending study', async (
     await expect(title).toHaveText('Synthetic study 4');
     await app.reload();
     await openReview(app, ids, 'Screening');
-    await button(app, 'Create screening batch').click();
+    await button(app, 'Open or resume screening').click();
     await expect(app.getByLabel('3 of 5 studies decided')).toBeVisible();
     await expect(batch).toHaveText(id);
     await expect(decision.getByRole('button', { name: /^Include/ })).toBeEnabled();
@@ -201,4 +201,56 @@ test('NS-015 screening restores votes and opens the next pending study', async (
     for (const [i, outcome] of votes.entries()) {
         await expect(queue.filter({ hasText: 'Synthetic study ' + (i + 1) })).toContainText(outcome.toUpperCase());
     }
+});
+
+test('NS-009 adjudication resolves the disagreement and sealing ends pending work', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 2);
+    await button(app, 'Accept corpus').click();
+    await button(app, 'Open screening').click();
+    await button(app, 'Open or resume screening').click();
+    const title = app.locator('#screening-record-title');
+    const decisions = app.getByRole('group', { name: 'Decision', exact: true });
+    const include = decisions.getByRole('button', { name: /^Include/ });
+    const rail = app.getByRole('navigation', { name: 'Screening queue' });
+    const count = (name) => rail.locator('dt').filter({ hasText: name }).locator('+ dd');
+    await expect(title).toHaveText('Synthetic study 1');
+    await include.click();
+    await expect(title).toHaveText('Synthetic study 2');
+
+    // Two seat labels exercise the local workflow, not independent authentication.
+    await app.locator('#screening-seat').fill('Researcher B');
+    await expect(title).toHaveText('Synthetic study 1');
+    await decisions.getByRole('button', { name: /^Maybe/ }).click();
+    await expect(title).toHaveText('Synthetic study 2');
+    await include.click();
+    await expect(count(/^Decided$/)).toHaveText('2');
+    await app.getByText('Adjudicator view', { exact: true }).click();
+    await expect(app.getByRole('checkbox', { name: 'Adjudicator view' })).toBeChecked();
+    await expect(count(/^Disagreements$/)).toHaveText('1');
+    await expect(title).toHaveText('Synthetic study 1');
+    await include.click();
+    await button(app, 'Adjudicate as INCLUDE').click();
+    await expect(count(/^Disagreements$/)).toHaveText('0');
+    await expect(count(/^Adjudicated disagreements$/)).toHaveText('1');
+    await expect(title).toHaveCount(0);
+    await rail.getByRole('button', { name: /^Disagreements/ }).click();
+    await expect(app.getByRole('heading', { name: 'No pending disagreements' })).toBeVisible();
+    await expect(rail.locator('ol button')).toHaveCount(0);
+    await button(app, 'Collect screening').click();
+    await button(app, 'Seal screening').click();
+    await expect(app.getByRole('heading', { name: 'Screening collected' })).toBeVisible();
+
+    await app.reload();
+    await openReview(app, ids, 'Screening');
+    await button(app, 'Open or resume screening').click();
+    await expect(app.getByRole('heading', { name: 'Screening collected' })).toBeVisible();
+    await expect(rail.getByText(/Sealed batch/)).toBeVisible();
+    await expect(rail.locator('ol button')).toHaveCount(2);
+    await expect(rail.getByText('Undecided', { exact: true })).toHaveCount(0);
+    await expect(rail.getByText('Need you', { exact: true })).toHaveCount(0);
+    await expect(decisions.locator('button:enabled').filter({ hasText: /Include|Maybe|Exclude/ })).toHaveCount(0);
+    await expect(button(app, 'Collect screening')).toHaveCount(0);
 });

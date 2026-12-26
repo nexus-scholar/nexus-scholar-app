@@ -125,6 +125,7 @@ test('NS-001: selecting a workspace does not declare an empty list while drafts 
 test('NS-003: before lookup, screening should not assume the batch is new', () => {
     const page = renderToStaticMarkup(<ScreeningPanel workspace="w1" reviewId="r1" title="Weeds" />);
     expect(page.includes('Set up blind screening')).toBe(true);
+    expect(buttonEnabled(page, 'Open or resume screening')).toBe(true);
     expect({ newBatch: page.includes('New batch'), createOnly: page.includes('Create screening batch') }).toEqual({
         newBatch: false,
         createOnly: false,
@@ -229,4 +230,9 @@ test('NS-009: an adjudicated disagreement is no longer pending adjudication', ()
     expect(counts.adjudicated).toBe(1);
     expect(counts.need).toBe(0);
     expect(counts.disagreements).toBe(0);
+    expect(counts.historicalDisagreements).toBe(1);
+    const pending = batchCounts([{ id: 'study', authors: [], disagreement: true }], true);
+    expect(pending.disagreements).toBe(1);
+    expect(pending.historicalDisagreements).toBe(0);
+    expect(pending.need).toBe(1);
 });

@@ -243,7 +243,9 @@ export default function DecisionColumn({
                         </p>
                         {study.disagreement && (
                             <span className="rounded-md border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-900 uppercase">
-                                Seats disagree
+                                {study.adjudication
+                                    ? 'Historical disagreement · adjudicated'
+                                    : 'Seats disagree · pending'}
                             </span>
                         )}
                     </div>

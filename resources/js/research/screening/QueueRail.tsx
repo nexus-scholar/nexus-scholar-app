@@ -21,6 +21,7 @@ type Props = {
     seat: string;
     skipped: Set<string>;
     adjudicator: boolean;
+    collected: boolean;
     onView: (view: QueueView) => void;
     onSelect: (studyId: string) => void;
 };
@@ -34,6 +35,7 @@ export default function QueueRail({
     seat,
     skipped,
     adjudicator,
+    collected,
     onView,
     onSelect,
 }: Props) {
@@ -42,6 +44,7 @@ export default function QueueRail({
         { label: 'Decided', value: counts.decided },
         { label: 'Conflicts', value: counts.conflicts },
         { label: 'Disagreements', value: counts.disagreements },
+        { label: 'Adjudicated disagreements', value: counts.historicalDisagreements },
         { label: 'Adjudicated', value: counts.adjudicated },
     ];
 
@@ -51,43 +54,55 @@ export default function QueueRail({
             className="flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card p-3"
         >
             <div>
-                <p className="text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">Your seat</p>
-                <p className="mt-0.5 truncate text-sm font-medium">{seat.trim() || 'No seat label'}</p>
-                <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 lg:grid-cols-1">
-                    {stats.map((stat) => (
-                        <div key={stat.label} className="flex items-baseline justify-between gap-2">
-                            <dt className="text-[11px] text-muted-foreground">{stat.label}</dt>
-                            <dd className="font-mono text-base leading-none tabular-nums">{stat.value}</dd>
-                        </div>
-                    ))}
-                </dl>
+                <p className="text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">
+                    {collected ? 'Batch state' : 'Your seat'}
+                </p>
+                <p className="mt-0.5 truncate text-sm font-medium">
+                    {collected ? 'Read-only review' : seat.trim() || 'No seat label'}
+                </p>
+                {collected ? (
+                    <p className="mt-2 text-xs text-muted-foreground">Sealed batch · read-only</p>
+                ) : (
+                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 lg:grid-cols-1">
+                        {stats.map((stat) => (
+                            <div key={stat.label} className="flex items-baseline justify-between gap-2">
+                                <dt className="text-[11px] text-muted-foreground">{stat.label}</dt>
+                                <dd className="font-mono text-base leading-none tabular-nums">{stat.value}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                )}
             </div>
 
             <div>
                 <p className="text-[11px] font-semibold tracking-[0.14em] text-muted-foreground uppercase">Views</p>
                 <div role="group" aria-label="Queue view" className="mt-1.5 flex flex-wrap gap-1 lg:flex-col">
-                    {queueViews.map((entry) => (
-                        <button
-                            key={entry.key}
-                            type="button"
-                            aria-pressed={view === entry.key}
-                            onClick={() => onView(entry.key)}
-                            className={`flex min-h-8 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors ${
-                                view === entry.key
-                                    ? 'bg-primary text-primary-foreground'
-                                    : 'text-foreground hover:bg-muted'
-                            }`}
-                        >
-                            <span>{entry.label}</span>
-                            <span
-                                className={`font-mono text-[10px] tabular-nums ${
-                                    view === entry.key ? 'text-primary-foreground/80' : 'text-muted-foreground'
+                    {queueViews
+                        .filter((entry) => !collected || entry.key === 'all' || entry.key === 'decided')
+                        .map((entry) => (
+                            <button
+                                key={entry.key}
+                                type="button"
+                                aria-pressed={view === entry.key}
+                                onClick={() => onView(entry.key)}
+                                className={`flex min-h-8 items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs font-medium transition-colors ${
+                                    view === entry.key
+                                        ? 'bg-primary text-primary-foreground'
+                                        : 'text-foreground hover:bg-muted'
                                 }`}
                             >
-                                {viewCount(counts, entry.key)}
-                            </span>
-                        </button>
-                    ))}
+                                <span>{entry.label}</span>
+                                {!collected && (
+                                    <span
+                                        className={`font-mono text-[10px] tabular-nums ${
+                                            view === entry.key ? 'text-primary-foreground/80' : 'text-muted-foreground'
+                                        }`}
+                                    >
+                                        {viewCount(counts, entry.key)}
+                                    </span>
+                                )}
+                            </button>
+                        ))}
                 </div>
             </div>
 
@@ -121,7 +136,11 @@ export default function QueueRail({
                                     >
                                         <span className="line-clamp-2 text-xs leading-snug">{studyTitle(study)}</span>
                                         <span className="mt-0.5 flex flex-wrap items-center gap-x-1 gap-y-0.5 text-[10px] text-muted-foreground">
-                                            <QueueStatus study={study} adjudicator={adjudicator} />
+                                            <QueueStatus
+                                                study={study}
+                                                adjudicator={adjudicator}
+                                                collected={collected}
+                                            />
                                             {skipped.has(study.id) ? <span>· skipped</span> : null}
                                         </span>
                                     </button>
@@ -140,27 +159,37 @@ export default function QueueRail({
     );
 }
 
-function QueueStatus({ study, adjudicator }: { study: ScreeningStudy; adjudicator: boolean }) {
+function QueueStatus({
+    study,
+    adjudicator,
+    collected,
+}: {
+    study: ScreeningStudy;
+    adjudicator: boolean;
+    collected: boolean;
+}) {
     const facts = studyFacts(study);
     return (
         <>
-            {facts.ownHead ? (
+            {!collected && facts.ownHead ? (
                 <span className="inline-flex items-center gap-1">
                     <span>You</span>
                     <OutcomeBadge outcome={facts.ownHead.outcome} />
                 </span>
-            ) : !facts.adjudication ? (
+            ) : !collected && !facts.adjudication ? (
                 <span>Undecided</span>
             ) : null}
-            {facts.adjudication ? (
+            {!collected && facts.adjudication ? (
                 <span className="inline-flex items-center gap-1">
                     <span>Adj</span>
                     <OutcomeBadge outcome={facts.adjudication.outcome} />
                 </span>
             ) : null}
-            {facts.conflict ? <span className="font-semibold text-red-700">conflict</span> : null}
-            {adjudicator && facts.disagreement ? (
-                <span className="font-semibold text-amber-700">seats disagree</span>
+            {!collected && facts.conflict ? <span className="font-semibold text-red-700">conflict</span> : null}
+            {!collected && adjudicator && facts.disagreement ? (
+                <span className="font-semibold text-amber-700">
+                    {facts.adjudication ? 'historical disagreement · adjudicated' : 'seats disagree · pending'}
+                </span>
             ) : null}
             {!hasAbstract(study) ? <span>· title only</span> : null}
         </>
