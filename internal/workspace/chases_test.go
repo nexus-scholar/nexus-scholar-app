@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"app/internal/citations"
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func chaseFake(key string, pages map[string][]discovery.CitationBatch) *discovery.Fake {
@@ -27,7 +27,7 @@ func waitForChase(t *testing.T, s *Store, actor, workspaceID, runID string) Chas
 		if err != nil {
 			t.Fatal(err)
 		}
-		if run.Status != discovery.RunRunning {
+		if run.Status != RunRunning {
 			return run
 		}
 		if time.Now().After(deadline) {
@@ -198,7 +198,7 @@ func TestChaseRunCancelPersistsPartialResult(t *testing.T) {
 		t.Fatalf("active replay was not refused: %v", err)
 	}
 	replayed, err := s.StartChaseAsync(ctx, actor, w.ID, "chase-cancel", options)
-	if err != nil || replayed.ID != run.ID || !replayed.Replayed || replayed.Status != discovery.RunRunning {
+	if err != nil || replayed.ID != run.ID || !replayed.Replayed || replayed.Status != RunRunning {
 		t.Fatalf("async active replay = %+v %v", replayed, err)
 	}
 	if _, err := s.CancelChase(ctx, actor, w.ID, run.ID); err != nil {

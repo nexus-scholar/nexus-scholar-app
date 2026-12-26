@@ -1,0 +1,467 @@
+import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { expect } from 'playwright/test';
+import { test } from './fixtures.mjs';
+import { seedReview } from './review.mjs';
+
+const intent = JSON.parse(readFileSync('internal/inception/testdata/native-unrestricted.intent.json', 'utf8'));
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+test('saved draft survives workspace reload', async ({ app }) => {
+    const name = 'Browser workspace';
+    const title = 'Persistence check';
+    await app.getByLabel('New workspace name').fill(name);
+    await button(app, 'Create workspace').click();
+    await expect(app.getByLabel('Select workspace').locator('option:checked')).toHaveText(name);
+    await button(app, 'New Systematic draft').click();
+    await app.locator('#draft-title').fill(title);
+    await button(app, 'Save draft').click();
+    const draft = app.getByRole('button', { name: /Persistence check/ });
+    await expect(draft).toContainText('Revision 2');
+    await app.reload();
+    await expect(app.getByText('Select a saved workspace to reopen your research.')).toBeVisible();
+    await expect(app.getByText('Create your first workspace')).toHaveCount(0);
+    await app.getByLabel('Select workspace').selectOption({ label: name });
+    await draft.click();
+    await expect(app.locator('#draft-title')).toHaveValue(title);
+});
+
+test('NS-002 a catalog outage never looks like first use and retry restores saved workspaces', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.route(
+        '**/api/v1/research/workspaces',
+        (route) => route.fulfill({ status: 503, json: { detail: { message: 'Catalog offline' } } }),
+        { times: 1 },
+    );
+    await app.reload();
+    const retry = button(app, 'Retry loading workspaces');
+    await expect(retry).toBeVisible();
+    await expect(app.getByText('Create your first workspace')).toHaveCount(0);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await app.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toBeVisible();
+});
+
+test('NS-001 a failed draft request can be retried without creating a draft', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    const create = button(app, 'New Systematic draft');
+    const empty = app.getByText(/No drafts yet/);
+    const gate = Promise.withResolvers();
+    await app.route(
+        '**/workspaces/' + ids.workspaceId + '/drafts',
+        async (route) => {
+            await gate.promise;
+            await route.fulfill({ status: 503, json: { detail: { message: 'Temporary unavailability' } } });
+        },
+        { times: 1 },
+    );
+    await app.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    try {
+        await expect(app.getByText(/Loading drafts/)).toBeVisible();
+        await expect(empty).toHaveCount(0);
+        await expect(create).toBeDisabled();
+    } finally {
+        gate.resolve();
+    }
+    const retry = button(app, 'Retry loading drafts');
+    await expect(retry).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await retry.click();
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toBeVisible();
+    await expect(create).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+});
+
+test('NS-001 a late response cannot replace the selected workspace’s empty draft list', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await app.getByLabel('New workspace name').fill('Empty lab');
+    await button(app, 'Create workspace').click();
+    const selector = app.getByLabel('Select workspace');
+    const empty = app.getByText(/No drafts yet/);
+    await expect(empty).toBeVisible();
+    const gate = Promise.withResolvers();
+    const path = '**/workspaces/' + ids.workspaceId + '/drafts';
+    await app.route(path, async (route) => {
+        const response = await route.fetch();
+        await gate.promise;
+        await route.fulfill({ response });
+    });
+    await selector.selectOption(ids.workspaceId);
+    let arrived;
+    try {
+        await expect(app.getByText(/Loading drafts/)).toBeVisible();
+        await selector.selectOption({ label: 'Empty lab' });
+        await expect(empty).toBeVisible();
+        arrived = app.waitForResponse(path);
+    } finally {
+        gate.resolve();
+    }
+    await (await arrived).finished();
+    await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(selector.locator('option:checked')).toHaveText('Empty lab');
+    await expect(empty).toBeVisible();
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toHaveCount(0);
+});
+
+async function openAssistance(app) {
+    await app.getByLabel('New workspace name').fill('AI disclosure lab');
+    await button(app, 'Create workspace').click();
+    await button(app, 'New Systematic draft').click();
+    await button(app, 'AI').click();
+    return app.getByRole('dialog', { name: 'AI assistance' });
+}
+
+test('NS-008 disconnected assistance keeps manual choices available', async ({ app }) => {
+    const panel = await openAssistance(app);
+    await expect(panel).toContainText('AI is not connected');
+    await expect(panel).not.toContainText('A simulated (fake) provider');
+    await expect(button(panel, 'Draft with AI')).toBeDisabled();
+    await expect(button(panel, 'Copy prompt')).toBeEnabled();
+});
+
+test('NS-008 unknown and changed connections require review before sending', async ({ app }) => {
+    let status = null;
+    const sent = [];
+    await app.route('**/research/settings', async (route) => {
+        const response = await route.fetch();
+        const settings = await response.json();
+        await route.fulfill({ response, json: { ...settings, ai: { ...settings.ai, ...status } } });
+    });
+    await app.route('**/assistance-runs', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({
+            status: 422,
+            json: { detail: { code: 'TEST_STOP', message: 'Stopped at test boundary' } },
+        });
+    });
+    status = { mode: 'unknown', available: true };
+    const panel = await openAssistance(app);
+    const submit = button(panel, 'Draft with AI');
+    await expect(panel).toContainText('Could not verify');
+    await expect(submit).toBeDisabled();
+    status = { mode: 'simulated', available: false };
+    await button(panel, 'Retry connection check').click();
+    await expect(panel).toContainText('Simulation');
+    await expect(submit).toBeEnabled();
+    await panel.getByLabel('Research brief').fill('Synthetic review');
+    status = { mode: 'configured', available: true, provider: 'Test gateway', model: 'Test model' };
+    await submit.click();
+    await expect(panel).toContainText('Test gateway');
+    await expect(panel).toContainText('Test model');
+    await expect(panel).toContainText('may leave this device');
+    await expect(panel).toContainText('connection changed');
+    expect(sent).toEqual([]);
+    await submit.click();
+    await expect(panel).toContainText('Stopped at test boundary');
+    expect(sent).toEqual([{ brief: 'Synthetic review' }]);
+});
+
+test('NS-008 failed status and a changed brief cannot silently retry an old request', async ({ app }) => {
+    let unavailable = false;
+    const sent = [];
+    await app.route('**/research/settings', (route) =>
+        unavailable
+            ? route.fulfill({ status: 503, json: {} })
+            : route.fulfill({ json: { ai: { mode: 'simulated', available: false } } }),
+    );
+    await app.route('**/assistance-runs', (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sent.push(route.request().postDataJSON().brief);
+        return route.abort();
+    });
+    const panel = await openAssistance(app);
+    const submit = button(panel, 'Draft with AI');
+    const brief = panel.getByLabel('Research brief');
+    await expect(submit).toBeEnabled();
+    await brief.fill('Earlier brief');
+    unavailable = true;
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await expect(button(panel, 'Copy prompt')).toBeEnabled();
+    expect(sent).toEqual([]);
+    unavailable = false;
+    await button(panel, 'Retry connection check').click();
+    await submit.click();
+    await expect(panel).toContainText('retained for retry');
+    await brief.fill('Revised brief');
+    await submit.click();
+    await expect(panel).toContainText('different brief');
+    expect(sent).toEqual(['Earlier brief']);
+    await button(panel, 'Discard earlier retry').click();
+    await submit.click();
+    await expect(panel).toContainText('retained for retry');
+    expect(sent).toEqual(['Earlier brief', 'Revised brief']);
+});
+
+test('NS-008 a configured loopback model receives the brief only after submission', async ({ app }) => {
+    const prompts = [];
+    const server = createServer(async (req, res) => {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        prompts.push(JSON.parse(body).messages[0].content);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        const content = JSON.stringify({ contract_version: 1, proposals: [], clarifications: [], warnings: [] });
+        res.end(JSON.stringify({ model: 'fixture-model', choices: [{ message: { content }, finish_reason: 'stop' }] }));
+    });
+    server.listen(0, '127.0.0.1');
+    try {
+        await once(server, 'listening');
+        const saved = await app.evaluate(async (base_url) => {
+            const token = document.cookie
+                .split('; ')
+                .find((item) => item.startsWith('XSRF-TOKEN='))
+                .slice('XSRF-TOKEN='.length);
+            const response = await fetch('/api/v1/research/settings/ai/connections', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token) },
+                body: JSON.stringify({
+                    name: 'Local fixture',
+                    kind: 'openai_compatible',
+                    base_url,
+                    model: 'fixture-model',
+                }),
+            });
+            return response.ok;
+        }, `http://127.0.0.1:${server.address().port}/v1`);
+        expect(saved).toBe(true);
+        const panel = await openAssistance(app);
+        await expect(panel).toContainText('Local fixture');
+        await expect(panel).toContainText('fixture-model');
+        await expect(panel).toContainText('may leave this device');
+        await panel.getByLabel('Research brief').fill('Synthetic review on restoration');
+        expect(prompts).toEqual([]);
+        await button(panel, 'Draft with AI').click();
+        await expect.poll(() => prompts.length).toBe(1);
+        expect(prompts[0]).toContain('Synthetic review on restoration');
+        expect(prompts[0]).toContain('Current saved draft (revision 1)');
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
+});
+
+async function openReview(page, ids, view) {
+    await page.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    await page.getByRole('button').filter({ hasText: intent.title }).click();
+    await button(page, view).click();
+    await expect(button(page, view)).toHaveAttribute('aria-current', 'page');
+}
+
+test('NS-004 offline plans explain why search is blocked and leave history empty', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Find');
+    const runs = `/api/v1/research/workspaces/${ids.workspaceId}/discovery/runs`;
+    const submissions = [];
+    app.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === runs) submissions.push(request.url());
+    });
+    const preview = app.waitForRequest('**/discovery/plans');
+    await button(app, 'Preview plan').click();
+    await expect(app.getByText('skipped', { exact: true }).first()).toBeVisible();
+    await expect(button(app, 'Run search')).toBeDisabled();
+    await expect(app.getByText(/No provider can run this search/)).toBeVisible();
+    expect(submissions).toEqual([]);
+    // Submit the same plan directly to verify the server also rejects it.
+    const request = await preview;
+    const rejected = await app.request.post(new URL(runs, app.url()).href, {
+        headers: {
+            Origin: new URL(app.url()).origin,
+            'X-XSRF-TOKEN': await request.headerValue('x-xsrf-token'),
+            'Idempotency-Key': 'offline-run',
+        },
+        data: request.postDataJSON(),
+    });
+    expect(rejected.status()).toBe(422);
+    expect((await rejected.json()).detail).toMatchObject({ code: 'INVALID_DISCOVERY', field: 'providers' });
+    const history = await app.request.get(new URL(`${runs}?scope_id=${ids.reviewId}`, app.url()).href);
+    expect(history.ok()).toBe(true);
+    expect((await history.json()).items).toEqual([]);
+});
+
+test('NS-007 approved reviews explain why Find cannot supply Recon evidence', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Recon');
+    await expect(app.getByText('No completed discovery run to freeze')).toBeVisible();
+    await expect(app.getByText(/Run a search against this draft in Find/)).toHaveCount(0);
+    await expect(app.getByText(/Find searches the approved review/)).toBeVisible();
+});
+
+test('NS-007 only a matching draft revision is offered from synthetic run history', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    const run = {
+        id: 'matching',
+        scope: { kind: 'draft', id: ids.draftId },
+        scope_digest: ids.digest,
+        status: 'succeeded',
+        created_at: '2026-01-01T12:00:00Z',
+        record_count: 3,
+    };
+    await app.route(`**/discovery/runs?scope_id=${ids.draftId}`, (route) =>
+        route.fulfill({
+            json: {
+                items: [
+                    run,
+                    { ...run, id: 'old', scope_digest: 'earlier-revision' },
+                    { ...run, id: 'harvest', scope: { kind: 'review', id: ids.reviewId } },
+                ],
+            },
+        }),
+    );
+    await app.reload();
+    await openReview(app, ids, 'Recon');
+    await app.getByLabel('Completed discovery run').click();
+    const choices = app.getByRole('listbox').getByRole('option');
+    await expect(choices).toHaveCount(1);
+    await choices.click();
+    await expect(button(app, 'Freeze origin')).toBeEnabled();
+});
+
+async function stage(page, first, last) {
+    if (first > 1) await button(page, 'Add source').click();
+    let data = '';
+    for (let i = first; i <= last; i++)
+        data += `TY  - JOUR\nTI  - Synthetic study ${i}\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/synthetic${i}\nER  -\n`;
+    await page.getByLabel('Source label').fill('Import ' + first);
+    await page
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'synthetic-' + first + '.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(page, 'Stage source').click();
+    await expect(page.getByText('Synthetic study ' + last, { exact: true }).first()).toBeVisible();
+    await expect(button(page, 'Accept corpus')).toBeEnabled();
+}
+
+test('stale preview in another tab needs a new acceptance', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 4);
+    const other = await app.context().newPage();
+    await other.goto(app.url());
+    await openReview(other, ids, 'Corpus');
+    await stage(other, 5, 5);
+    await expect(app.getByText('Synthetic study 5', { exact: true })).toHaveCount(0);
+    await button(app, 'Accept corpus').click();
+    await expect(app.getByText(/The corpus has changed/)).toBeVisible();
+    await expect(app.getByText('Synthetic study 5', { exact: true }).first()).toBeVisible();
+    const snapshot = new URL(
+        `/api/v1/research/workspaces/${ids.workspaceId}/reviews/${ids.reviewId}/corpus/snapshot`,
+        app.url(),
+    ).href;
+    const refused = await app.request.get(snapshot);
+    expect(refused.status()).toBe(404);
+    expect((await refused.json()).detail.code).toBe('CORPUS_NOT_ACCEPTED');
+    await button(app, 'Accept corpus').click();
+    await expect(button(app, 'Open screening')).toBeVisible();
+    const saved = await app.request.get(snapshot);
+    expect(await saved.json()).toMatchObject({ record_count: 5, study_count: 5 });
+});
+
+test('NS-015 screening restores votes and opens the next pending study', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 5);
+    await button(app, 'Accept corpus').click();
+    await button(app, 'Open screening').click();
+    await button(app, 'Open or resume screening').click();
+    const batch = app
+        .locator('dt')
+        .filter({ hasText: /^Batch id$/ })
+        .locator('+ dd');
+    const title = app.locator('#screening-record-title');
+    await expect(title).toBeVisible();
+    const id = await batch.textContent();
+    expect(id).toBeTruthy();
+    const votes = ['Include', 'Maybe', 'Include'];
+    const decision = app.getByRole('group', { name: 'Decision', exact: true });
+    for (const [i, outcome] of votes.entries()) {
+        await expect(title).toHaveText('Synthetic study ' + (i + 1));
+        await decision.getByRole('button', { name: new RegExp('^' + outcome) }).click();
+        await expect(app.getByLabel(i + 1 + ' of 5 studies decided')).toBeVisible();
+    }
+    await expect(title).toHaveText('Synthetic study 4');
+    await app.reload();
+    await openReview(app, ids, 'Screening');
+    await button(app, 'Open or resume screening').click();
+    await expect(app.getByLabel('3 of 5 studies decided')).toBeVisible();
+    await expect(batch).toHaveText(id);
+    await expect(decision.getByRole('button', { name: /^Include/ })).toBeEnabled();
+    const queue = app.locator('[aria-label="Screening queue"] ol button');
+    await expect(queue).toHaveCount(2);
+    await expect(queue.first()).toContainText('Synthetic study 4');
+    await expect.soft(title, 'NS-015 resumed selection').toHaveText('Synthetic study 4');
+    if (test.info().errors.length) {
+        await test.info().attach('resumed screening before changing views', {
+            body: await app.screenshot(),
+            contentType: 'image/png',
+        });
+    }
+    await app
+        .locator('[aria-label="Queue view"]')
+        .getByRole('button', { name: /Decided/ })
+        .click();
+    await expect(queue).toHaveCount(3);
+    for (const [i, outcome] of votes.entries()) {
+        await expect(queue.filter({ hasText: 'Synthetic study ' + (i + 1) })).toContainText(outcome.toUpperCase());
+    }
+});
+
+test('NS-009 adjudication resolves the disagreement and sealing ends pending work', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await stage(app, 1, 2);
+    await button(app, 'Accept corpus').click();
+    await button(app, 'Open screening').click();
+    await button(app, 'Open or resume screening').click();
+    const title = app.locator('#screening-record-title');
+    const decisions = app.getByRole('group', { name: 'Decision', exact: true });
+    const include = decisions.getByRole('button', { name: /^Include/ });
+    const rail = app.getByRole('navigation', { name: 'Screening queue' });
+    const count = (name) => rail.locator('dt').filter({ hasText: name }).locator('+ dd');
+    await expect(title).toHaveText('Synthetic study 1');
+    await include.click();
+    await expect(title).toHaveText('Synthetic study 2');
+
+    // Two seat labels exercise the local workflow, not independent authentication.
+    await app.locator('#screening-seat').fill('Researcher B');
+    await expect(title).toHaveText('Synthetic study 1');
+    await decisions.getByRole('button', { name: /^Maybe/ }).click();
+    await expect(title).toHaveText('Synthetic study 2');
+    await include.click();
+    await expect(count(/^Decided$/)).toHaveText('2');
+    await app.getByText('Adjudicator view', { exact: true }).click();
+    await expect(app.getByRole('checkbox', { name: 'Adjudicator view' })).toBeChecked();
+    await expect(count(/^Disagreements$/)).toHaveText('1');
+    await expect(title).toHaveText('Synthetic study 1');
+    await include.click();
+    await button(app, 'Adjudicate as INCLUDE').click();
+    await expect(count(/^Disagreements$/)).toHaveText('0');
+    await expect(count(/^Adjudicated disagreements$/)).toHaveText('1');
+    await expect(title).toHaveCount(0);
+    await rail.getByRole('button', { name: /^Disagreements/ }).click();
+    await expect(app.getByRole('heading', { name: 'No pending disagreements' })).toBeVisible();
+    await expect(rail.locator('ol button')).toHaveCount(0);
+    await button(app, 'Collect screening').click();
+    await button(app, 'Seal screening').click();
+    await expect(app.getByRole('heading', { name: 'Screening collected' })).toBeVisible();
+
+    await app.reload();
+    await openReview(app, ids, 'Screening');
+    await button(app, 'Open or resume screening').click();
+    await expect(app.getByRole('heading', { name: 'Screening collected' })).toBeVisible();
+    await expect(rail.getByText(/Sealed batch/)).toBeVisible();
+    await expect(rail.locator('ol button')).toHaveCount(2);
+    await expect(rail.getByText('Undecided', { exact: true })).toHaveCount(0);
+    await expect(rail.getByText('Need you', { exact: true })).toHaveCount(0);
+    await expect(decisions.locator('button:enabled').filter({ hasText: /Include|Maybe|Exclude/ })).toHaveCount(0);
+    await expect(button(app, 'Collect screening')).toHaveCount(0);
+});

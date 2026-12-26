@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 // runLeg performs one seed/provider/direction read. Capability skips are

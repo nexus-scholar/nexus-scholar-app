@@ -138,10 +138,11 @@ func (h Handler) acceptCorpus(r *web.Request) *web.Response {
 	if failureResp != nil {
 		return failureResp
 	}
-	if len(body) > 0 && decodeCommand(body, map[string]any{}) != nil {
+	var previewDigest string
+	if len(body) > 0 && decodeCommand(body, map[string]any{"preview_digest": &previewDigest}) != nil {
 		return problem(http.StatusBadRequest, "INVALID_REQUEST", "", "Send a valid corpus acceptance request.")
 	}
-	snapshot, err := h.Store.AcceptCorpus(r, actor, r.PathValue("workspace"), r.PathValue("review"), key)
+	snapshot, err := h.Store.AcceptCorpus(r, actor, r.PathValue("workspace"), r.PathValue("review"), key, previewDigest)
 	if err != nil {
 		return corpusError(err)
 	}
@@ -179,6 +180,8 @@ func corpusError(err error) *web.Response {
 		return problem(http.StatusUnprocessableEntity, "DISCOVERY_RUN_EMPTY", "", "The discovery run returned no records.")
 	case errors.Is(err, workspace.ErrCorpusTooLarge):
 		return problem(http.StatusRequestEntityTooLarge, "CORPUS_SOURCE_TOO_LARGE", "file", "The corpus file exceeds the 16 MiB limit.")
+	case errors.Is(err, workspace.ErrCorpusPreviewStale):
+		return problem(http.StatusConflict, "CORPUS_PREVIEW_STALE", "preview_digest", "The corpus has changed. Review the updated preview before accepting.")
 	case errors.Is(err, workspace.ErrCorpusEmpty):
 		return problem(http.StatusUnprocessableEntity, "CORPUS_EMPTY", "", "Stage at least one corpus source before accepting.")
 	case errors.Is(err, corpus.ErrInvalidUTF8):

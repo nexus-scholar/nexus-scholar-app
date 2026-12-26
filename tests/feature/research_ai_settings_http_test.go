@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"app/internal/ai"
+	"app/internal/assistance"
 	"app/internal/workspace"
 )
 
@@ -34,6 +35,7 @@ type aiConnectionBody struct {
 type aiStatusBody struct {
 	Connections []aiConnectionBody `json:"connections"`
 	ActiveID    string             `json:"active_id"`
+	Mode        string             `json:"mode"`
 	Available   bool               `json:"available"`
 	Reason      string             `json:"reason"`
 	Provider    string             `json:"provider"`
@@ -180,13 +182,20 @@ func TestResearchAISettingsHTTP(t *testing.T) {
 		}
 	}
 
-	// Nothing configured: unavailable with a reason and no connection.
+	// The store's deterministic provider is disclosed as simulated.
 	view := getSettings()
-	if view.AI.Available || view.AI.Reason == "" || len(view.AI.Connections) != 0 || view.AI.ActiveID != "" {
+	if view.AI.Mode != "simulated" || view.AI.Available || len(view.AI.Connections) != 0 || view.AI.ActiveID != "" {
 		t.Fatalf("unconfigured status: %+v", view.AI)
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("unconfigured status made a provider call")
+	}
+
+	// Production provider wiring with no usable connection is disabled.
+	store.SetAssistanceProvider(assistance.NewGatewayProvider(ai.NewGateway(ai.GatewayConfig{Connections: store})))
+	view = getSettings()
+	if view.AI.Mode != "disabled" || view.AI.Available || view.AI.Reason == "" {
+		t.Fatalf("disabled status: %+v", view.AI)
 	}
 
 	// A saved connection is reported without contacting the provider.
@@ -198,12 +207,18 @@ func TestResearchAISettingsHTTP(t *testing.T) {
 	if !first.APIKey.Configured || first.APIKey.Source != "stored" || first.Name != "Work OpenAI" || first.Model != "probe-model" {
 		t.Fatalf("first connection: %+v", first)
 	}
-	if !view.AI.Available || view.AI.Provider != "openai_compatible" || view.AI.Model != "probe-model" {
+	if view.AI.Mode != "configured" || !view.AI.Available || view.AI.Provider != "openai_compatible" || view.AI.Model != "probe-model" {
 		t.Fatalf("configured status: %+v", view.AI)
 	}
 	if hits.Load() != 0 {
 		t.Fatalf("status check made a provider call")
 	}
+	store.SetAssistanceProvider(assistance.NewFake())
+	view = getSettings()
+	if view.AI.Mode != "simulated" || !view.AI.Available || view.AI.Provider != "openai_compatible" {
+		t.Fatalf("simulated mode changed connection availability: %+v", view.AI)
+	}
+	store.SetAssistanceProvider(assistance.NewGatewayProvider(ai.NewGateway(ai.GatewayConfig{Connections: store})))
 
 	// Invalid connection fields are a 422 naming the field.
 	status, body = requestJSON("PUT", "/api/v1/research/settings/ai/connections", map[string]any{"name": "Bad", "kind": "telepathy"})

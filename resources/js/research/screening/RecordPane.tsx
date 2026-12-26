@@ -17,6 +17,7 @@ type Props = {
     ownDecided: number;
     adjudicated: number;
     total: number;
+    collected: boolean;
     titleRef: RefObject<HTMLHeadingElement | null>;
     onPrevious: () => void;
     onNext: () => void;
@@ -33,6 +34,7 @@ export default function RecordPane({
     ownDecided,
     adjudicated,
     total,
+    collected,
     titleRef,
     onPrevious,
     onNext,
@@ -41,7 +43,10 @@ export default function RecordPane({
     const percent = total > 0 ? Math.round((overallDecided / total) * 100) : 0;
     return (
         <div className="flex min-w-0 flex-col gap-3">
-            <section aria-label="Position and progress" className="rounded-xl border border-border bg-card px-4 py-3">
+            <section
+                aria-label={collected ? 'Position in batch' : 'Position and progress'}
+                className="rounded-xl border border-border bg-card px-4 py-3"
+            >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-medium">
                         {position ? `Study ${position.index + 1} of ${position.total}` : 'Selected study'}
@@ -56,20 +61,24 @@ export default function RecordPane({
                     </div>
                 </div>
                 <p className="mt-0.5 text-[11px] tracking-wide text-muted-foreground uppercase">{viewLabel} view</p>
-                <div
-                    role="img"
-                    aria-label={`${overallDecided} of ${total} studies decided`}
-                    className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
-                >
+                {!collected && (
                     <div
-                        className="h-full rounded-full bg-primary transition-[width]"
-                        style={{ width: `${percent}%` }}
-                    />
-                </div>
-                <div className="mt-3 grid gap-1.5 text-[11px]">
-                    <ProgressRow label="Your head:" value={ownDecided} total={total} tone="bg-primary" />
-                    <ProgressRow label="Adjudicated:" value={adjudicated} total={total} tone="bg-amber-500" />
-                </div>
+                        role="img"
+                        aria-label={`${overallDecided} of ${total} studies decided`}
+                        className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted"
+                    >
+                        <div
+                            className="h-full rounded-full bg-primary transition-[width]"
+                            style={{ width: `${percent}%` }}
+                        />
+                    </div>
+                )}
+                {!collected && (
+                    <div className="mt-3 grid gap-1.5 text-[11px]">
+                        <ProgressRow label="Your head:" value={ownDecided} total={total} tone="bg-primary" />
+                        <ProgressRow label="Adjudicated:" value={adjudicated} total={total} tone="bg-amber-500" />
+                    </div>
+                )}
             </section>
 
             <article
@@ -86,7 +95,9 @@ export default function RecordPane({
                         )}
                         {adjudicator && study.disagreement && (
                             <span className="inline-flex items-center gap-1 rounded-md border border-amber-400 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold tracking-wide text-amber-900 uppercase">
-                                Seats disagree
+                                {study.adjudication
+                                    ? 'Historical disagreement · adjudicated'
+                                    : 'Seats disagree · pending'}
                             </span>
                         )}
                         {!hasAbstract(study) && (

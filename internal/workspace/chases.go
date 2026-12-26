@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"app/internal/citations"
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 var (
@@ -105,7 +105,7 @@ func (s *Store) StartChase(ctx context.Context, actor, workspaceID, key string, 
 		return ChaseRun{}, err
 	}
 	if !start.created {
-		if start.run.Status == discovery.RunRunning {
+		if start.run.Status == RunRunning {
 			return ChaseRun{}, ErrChaseRunActive
 		}
 		start.run.Replayed = true
@@ -165,7 +165,7 @@ func (s *Store) CancelChase(ctx context.Context, actor, workspaceID, runID strin
 	if err = tx.Commit(); err != nil {
 		return ChaseRun{}, err
 	}
-	if run.Status != discovery.RunRunning {
+	if run.Status != RunRunning {
 		return run, ErrChaseRunNotRunning
 	}
 	s.chaseMu.RLock()
@@ -260,7 +260,7 @@ func (s *Store) beginChase(ctx context.Context, actor, workspaceID, key string, 
 	// the write lock afterwards observes an active run, not an interrupted one.
 	s.markChaseRunActive(runID, true)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO chase_runs(id,actor,request_key,request_hash,purpose,lineage,scope_kind,scope_id,scope_digest,options,options_digest,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		runID, actor, key, requestHash, chasePurpose, chaseLineageID(resolved.scope), resolved.scope.kind, resolved.scope.id, resolved.scope.digest, optionsRaw, optionsDigest, discovery.RunRunning, createdAt); err != nil {
+		runID, actor, key, requestHash, chasePurpose, chaseLineageID(resolved.scope), resolved.scope.kind, resolved.scope.id, resolved.scope.digest, optionsRaw, optionsDigest, RunRunning, createdAt); err != nil {
 		if duplicate, lookupErr := s.replayedChaseRun(ctx, tx, actor, key, requestHash); lookupErr == nil {
 			s.markChaseRunActive(runID, false)
 			return chaseStart{run: duplicate}, nil
@@ -275,7 +275,7 @@ func (s *Store) beginChase(ctx context.Context, actor, workspaceID, key string, 
 	run := ChaseRun{
 		ID: runID, Scope: resolved.options.Scope, ScopeDigest: resolved.scope.digest,
 		Purpose: chasePurpose, Lineage: chaseLineageID(resolved.scope),
-		Status: discovery.RunRunning, Options: resolved.options,
+		Status: RunRunning, Options: resolved.options,
 		Legs: []citations.LegResult{}, Warnings: []string{}, CreatedAt: createdAt,
 	}
 	return chaseStart{run: run, scope: resolved.scope, options: resolved.options.citations(), engine: resolved.engine, created: true}, nil
@@ -429,7 +429,7 @@ func (s *Store) recordChaseRun(ctx context.Context, actor, workspaceID, runID st
 	}
 	finishedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	update, err := tx.ExecContext(ctx, `UPDATE chase_runs SET status=?,aggregate_status=?,data_digest=?,leg_count=?,candidate_count=?,edge_count=?,excluded_count=?,warnings=?,error=?,cancelled_at=?,finished_at=? WHERE id=? AND status=?`,
-		result.Status, aggregate, dataDigest, len(result.Legs), len(result.Candidates), len(result.Edges), result.Excluded, warningsRaw, result.Error, cancelledAt, finishedAt, runID, discovery.RunRunning)
+		result.Status, aggregate, dataDigest, len(result.Legs), len(result.Candidates), len(result.Edges), result.Excluded, warningsRaw, result.Error, cancelledAt, finishedAt, runID, RunRunning)
 	if err != nil {
 		return err
 	}
@@ -454,7 +454,7 @@ func (s *Store) markChaseRunFailed(ctx context.Context, actor, workspaceID, runI
 	}
 	defer db.Close()
 	_, _ = db.ExecContext(ctx, `UPDATE chase_runs SET status=?,error=? WHERE id=? AND status=?`,
-		discovery.RunInterrupted, "the run could not be persisted: "+failure.Error(), runID, discovery.RunRunning)
+		RunInterrupted, "the run could not be persisted: "+failure.Error(), runID, RunRunning)
 }
 
 func (s *Store) ListChases(ctx context.Context, actor, workspaceID, scopeID string) ([]ChaseRun, error) {
@@ -614,8 +614,8 @@ func (s *Store) chaseRunView(ctx context.Context, tx *sql.Tx, runID string, with
 	if err != nil {
 		return ChaseRun{}, err
 	}
-	if run.Status == discovery.RunRunning && !s.chaseRunActive(runID) {
-		run.Status = discovery.RunInterrupted
+	if run.Status == RunRunning && !s.chaseRunActive(runID) {
+		run.Status = RunInterrupted
 	}
 	return run, nil
 }
@@ -660,7 +660,7 @@ func (s *Store) readChaseRun(ctx context.Context, tx *sql.Tx, runID string, with
 	if !run.EdgesTruncated && run.EdgeCount != len(run.Edges) {
 		return ChaseRun{}, ErrUnavailable
 	}
-	if dataDigest != "" && run.Status != discovery.RunRunning && !run.CandidatesTruncated && !run.EdgesTruncated {
+	if dataDigest != "" && run.Status != RunRunning && !run.CandidatesTruncated && !run.EdgesTruncated {
 		if chaseDataDigest(run.Legs, run.Candidates, run.Edges) != dataDigest {
 			return ChaseRun{}, fmt.Errorf("chase data digest mismatch: %w", ErrUnavailable)
 		}
@@ -1073,7 +1073,7 @@ func (s *Store) replayedChaseRun(ctx context.Context, tx *sql.Tx, actor, key, re
 	if err != nil {
 		return ChaseRun{}, err
 	}
-	if run.Status == discovery.RunRunning {
+	if run.Status == RunRunning {
 		return ChaseRun{}, ErrChaseRunActive
 	}
 	run.Replayed = true

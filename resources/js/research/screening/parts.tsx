@@ -30,6 +30,7 @@ export type BatchCounts = {
     decided: number;
     conflicts: number;
     disagreements: number;
+    historicalDisagreements: number;
     adjudicated: number;
     total: number;
 };
@@ -77,7 +78,7 @@ export function inView(study: ScreeningStudy, view: QueueView, adjudicator: bool
         case 'conflicts':
             return facts.conflict;
         case 'disagreements':
-            return adjudicator && facts.disagreement;
+            return adjudicator && facts.disagreement && !facts.adjudication;
         case 'decided':
             return facts.decided;
         default:
@@ -99,6 +100,7 @@ export function batchCounts(studies: ScreeningStudy[], adjudicator: boolean): Ba
         decided: 0,
         conflicts: 0,
         disagreements: 0,
+        historicalDisagreements: 0,
         adjudicated: 0,
         total: studies.length,
     };
@@ -107,7 +109,8 @@ export function batchCounts(studies: ScreeningStudy[], adjudicator: boolean): Ba
         if (needsYou(study, adjudicator)) counts.need += 1;
         if (facts.decided) counts.decided += 1;
         if (facts.conflict) counts.conflicts += 1;
-        if (facts.disagreement) counts.disagreements += 1;
+        if (facts.disagreement && !facts.adjudication) counts.disagreements += 1;
+        if (facts.disagreement && facts.adjudication) counts.historicalDisagreements += 1;
         if (facts.adjudication) counts.adjudicated += 1;
     }
     return counts;

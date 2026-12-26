@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func newFake(key string) *discovery.Fake {

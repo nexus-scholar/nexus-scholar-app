@@ -95,7 +95,17 @@ export default function ReconPanel({ workspace, draft, view, disabled }: Props) 
     useEffect(() => {
         if (sessionID) void loadBinding(sessionID);
     }, [sessionID, loadBinding]);
-    const completed = recon.runs === null ? null : recon.runs.filter((run) => run.status === 'succeeded');
+    const completed =
+        recon.runs === null
+            ? null
+            : recon.runs.filter(
+                  (run) =>
+                      run.status === 'succeeded' &&
+                      run.scope.kind === 'draft' &&
+                      run.scope.id === draft.id &&
+                      !!draft.digest &&
+                      run.scope_digest === draft.digest,
+              );
     const runOptions = (completed ?? []).map((run) => ({
         value: run.id,
         label: `${new Date(run.created_at).toLocaleString()} · ${count(run.record_count)} records`,
@@ -198,7 +208,10 @@ function FreezeCard({
                         <EmptyHeader>
                             <EmptyTitle>No completed discovery run to freeze</EmptyTitle>
                             <EmptyDescription>
-                                Run a search against this draft in Find, then return here to freeze its pool.
+                                Recon needs a completed search for this exact draft revision.{' '}
+                                {draft.state === 'confirmed'
+                                    ? 'Find searches the approved review. Those results cannot be used for Recon.'
+                                    : 'Draft searches are unavailable in Find. You can continue preparing your protocol without Recon.'}
                             </EmptyDescription>
                         </EmptyHeader>
                     </Empty>
@@ -431,8 +444,8 @@ function BindCard({
                     Bind direction
                 </CardTitle>
                 <CardDescription>
-                    Choose what this frozen pool grounds. The server re-derives anchors and term evidence from the
-                    pool; your choice never edits the draft.
+                    Choose what this frozen pool grounds. The server re-derives anchors and term evidence from the pool;
+                    your choice never edits the draft.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -442,8 +455,8 @@ function BindCard({
 
                 {directions.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
-                        No grounded direction was derived from this pool. Write your own direction or record an
-                        explicit skip.
+                        No grounded direction was derived from this pool. Write your own direction or record an explicit
+                        skip.
                     </p>
                 ) : (
                     <FieldSet>
@@ -601,7 +614,9 @@ function BindingSummary({
                 <Badge variant="secondary">{binding.status}</Badge>
                 <Badge variant="outline">{label}</Badge>
                 {binding.accept_thin_pool && <Badge variant="outline">thin pool accepted</Badge>}
-                {binding.stale && <Badge variant="destructive">stale{binding.stale_code ? ` · ${binding.stale_code}` : ''}</Badge>}
+                {binding.stale && (
+                    <Badge variant="destructive">stale{binding.stale_code ? ` · ${binding.stale_code}` : ''}</Badge>
+                )}
             </div>
             {binding.choice === 'none' ? (
                 <p className="text-sm text-muted-foreground">
@@ -787,9 +802,7 @@ function ProblemAlert({ error, problem }: { error: string; problem: Problem | nu
                 <span className="min-w-0 break-words">{problem?.message ?? error}</span>
                 {problem?.field && <span className="text-xs">Field: {problem.field}</span>}
                 {problem?.reason_code && <span className="text-xs">Reason: {problem.reason_code}</span>}
-                {!!problem?.changes?.length && (
-                    <span className="text-xs">Changes: {problem.changes.join(', ')}</span>
-                )}
+                {!!problem?.changes?.length && <span className="text-xs">Changes: {problem.changes.join(', ')}</span>}
                 {details.map(([key, value]) => (
                     <span key={key} className="min-w-0 text-xs break-words">
                         {key}: {detailValue(value)}

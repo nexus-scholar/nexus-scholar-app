@@ -10,6 +10,7 @@ export type WorkspacePanelProps = {
     workspaces: Workspace[];
     workspace: string;
     drafts: Draft[];
+    draftsStatus: 'idle' | 'loading' | 'loaded' | 'error';
     draftId?: string;
     name: string;
     busy: boolean;
@@ -19,6 +20,7 @@ export type WorkspacePanelProps = {
     onName: (name: string) => void;
     onCreateWorkspace: () => void;
     onCreateDraft: () => void;
+    onRetryDrafts: () => void;
     onOpenDraft: (draft: Draft) => void;
     onDownloadBackup: () => void;
 };
@@ -52,13 +54,17 @@ function NewWorkspaceForm({
 }
 
 export default function WorkspacePanel(props: WorkspacePanelProps) {
-    const { workspace, drafts, draftId, name, busy, pending, dirty, auditLocked } = props;
+    const { workspace, drafts, draftsStatus, draftId, name, busy, pending, dirty, auditLocked } = props;
     if (!workspace) {
         return (
             <div className="flex min-w-0 flex-col content-start gap-5">
                 <section className="flex flex-col gap-2">
                     <h2 className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">Workspaces</h2>
-                    <p className="text-sm text-muted-foreground">Create a workspace to start a review.</p>
+                    <p className="text-sm text-muted-foreground">
+                        {props.workspaces.length
+                            ? 'Create a separate workspace for a new review.'
+                            : 'Create a workspace to start a review.'}
+                    </p>
                     <NewWorkspaceForm
                         name={name}
                         busy={busy}
@@ -77,12 +83,23 @@ export default function WorkspacePanel(props: WorkspacePanelProps) {
                 <h2 className="text-xs font-semibold tracking-wide uppercase text-muted-foreground">Review drafts</h2>
                 <Button
                     className="w-full justify-start"
-                    disabled={auditLocked || busy || !!pending || dirty}
+                    disabled={auditLocked || busy || !!pending || dirty || draftsStatus !== 'loaded'}
                     onClick={props.onCreateDraft}
                 >
                     New Systematic draft
                 </Button>
-                {drafts.length === 0 ? (
+                {draftsStatus === 'idle' || draftsStatus === 'loading' ? (
+                    <p role="status" className="text-sm text-muted-foreground">
+                        Loading drafts…
+                    </p>
+                ) : draftsStatus === 'error' ? (
+                    <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+                        <p role="alert">Could not load drafts.</p>
+                        <Button variant="outline" disabled={busy} onClick={props.onRetryDrafts}>
+                            Retry loading drafts
+                        </Button>
+                    </div>
+                ) : drafts.length === 0 ? (
                     <p className="text-sm text-muted-foreground">
                         No drafts yet. Create a Systematic draft to start writing the protocol.
                     </p>

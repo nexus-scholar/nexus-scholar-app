@@ -4,11 +4,12 @@ Nexus runs on this device without an account, a hosted process or Python.
 
 ## Windows quick start
 
-Use PowerShell 7 from this folder. Go 1.27+ and Node 22.18/24.11+ are required.
+Use PowerShell 7 from this folder. Go 1.27.5+ and Node 22.18/24.11+ are required. Use a fresh data root for this development version. Older discovery fingerprints are unsupported.
 
 ```powershell
 npm.cmd ci
 npm.cmd run build
+$env:NEXUS_DATA_ROOT = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
 go run .
 ```
 

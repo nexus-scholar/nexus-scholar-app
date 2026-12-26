@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"app/internal/corpus"
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 var (
@@ -19,6 +19,7 @@ var (
 	ErrCorpusReviewNotConfirmed = errors.New("review has no confirmed protocol")
 	ErrCorpusNotAccepted        = errors.New("corpus has not been accepted for this review")
 	ErrCorpusTooLarge           = errors.New("corpus source exceeds the maximum size")
+	ErrCorpusPreviewStale       = errors.New("corpus preview is out of date")
 	ErrCorpusEmpty              = errors.New("corpus has no staged records to accept")
 	ErrCorpusInvalid            = errors.New("invalid corpus source")
 	ErrCorpusDiscoveryScope     = errors.New("discovery run is not bound to this review")
@@ -77,9 +78,10 @@ type CorpusStudy struct {
 }
 
 type CorpusPreview struct {
-	RecordCount int           `json:"record_count"`
-	StudyCount  int           `json:"study_count"`
-	Studies     []CorpusStudy `json:"studies"`
+	PreviewDigest string        `json:"preview_digest"`
+	RecordCount   int           `json:"record_count"`
+	StudyCount    int           `json:"study_count"`
+	Studies       []CorpusStudy `json:"studies"`
 }
 
 type CorpusSnapshot struct {
@@ -608,6 +610,31 @@ func previewFromClusters(rows []corpusRecordRow, clusters []corpus.Cluster) Corp
 	return preview
 }
 
+// Bind the visible studies and every staged source, including files with no usable records.
+func corpusPreviewDigest(ctx context.Context, tx *sql.Tx, reviewID, protocol string, studies []CorpusStudy) (string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id,sha256 FROM corpus_sources WHERE review_id=? ORDER BY staging_seq", reviewID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	var sources [][2]string
+	for rows.Next() {
+		var source [2]string
+		if err := rows.Scan(&source[0], &source[1]); err != nil {
+			return "", err
+		}
+		sources = append(sources, source)
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	raw, err := json.Marshal([]any{reviewID, protocol, corpusDedupAlgorithmVersion, sources, studies})
+	if err != nil {
+		return "", err
+	}
+	return "sha256:" + digest(raw), nil
+}
+
 // PreviewCorpus computes deduplication clusters from staged records without
 // persisting any snapshot.
 func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID string) (CorpusPreview, error) {
@@ -624,18 +651,20 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 	if err = s.checkAuditChain(ctx, tx, workspaceID); err != nil {
 		return CorpusPreview{}, err
 	}
-	if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
+	protocol, _, err := corpusReviewConfirmed(ctx, tx, reviewID)
+	if err != nil {
 		return CorpusPreview{}, err
 	}
 	rows, err := loadCorpusRecords(ctx, tx, reviewID)
 	if err != nil {
 		return CorpusPreview{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	preview := previewFromClusters(rows, corpus.Dedup(dedupInputs(rows)))
+	preview.PreviewDigest, err = corpusPreviewDigest(ctx, tx, reviewID, protocol, preview.Studies)
+	if err != nil {
 		return CorpusPreview{}, err
 	}
-	clusters := corpus.Dedup(dedupInputs(rows))
-	return previewFromClusters(rows, clusters), nil
+	return preview, tx.Commit()
 }
 
 func (s *Store) GetCorpusSnapshot(ctx context.Context, actor, workspaceID, reviewID string) (CorpusSnapshot, error) {
@@ -746,11 +775,14 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 // review's single corpus snapshot, bound to the exact approved protocol
 // fingerprint. Repeating the same key and payload returns the original
 // receipt; accepting again under a new key returns the existing snapshot.
-func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, key string) (CorpusSnapshot, error) {
+func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, key, previewDigest string) (CorpusSnapshot, error) {
 	if actor == "" || key == "" {
 		return CorpusSnapshot{}, &CorpusInvalid{Field: "idempotency_key", Message: "actor and idempotency key required"}
 	}
-	requestRaw, _ := json.Marshal(map[string]any{"review_id": reviewID})
+	if previewDigest == "" {
+		return CorpusSnapshot{}, &CorpusInvalid{Field: "preview_digest", Message: "Refresh the corpus preview before accepting."}
+	}
+	requestRaw, _ := json.Marshal(map[string]any{"review_id": reviewID, "preview_digest": previewDigest})
 	requestHash := digest(requestRaw)
 	db, err := s.draftDB(ctx, actor, workspaceID)
 	if err != nil {
@@ -801,8 +833,27 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 		}
 		return CorpusSnapshot{}, err
 	}
+	rows, err := loadCorpusRecords(ctx, tx, reviewID)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	if len(rows) == 0 {
+		return CorpusSnapshot{}, ErrCorpusEmpty
+	}
+	inputs := dedupInputs(rows)
+	clusters := corpus.Dedup(inputs)
+	current, err := corpusPreviewDigest(ctx, tx, reviewID, protocol.Fingerprint, previewFromClusters(rows, clusters).Studies)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	if current != previewDigest {
+		return CorpusSnapshot{}, ErrCorpusPreviewStale
+	}
 	existing, existingErr := readCorpusSnapshot(ctx, tx, reviewID)
 	if existingErr == nil {
+		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion {
+			return CorpusSnapshot{}, ErrCorpusAlreadyAccepted
+		}
 		response, err := json.Marshal(existing)
 		if err != nil {
 			return CorpusSnapshot{}, err
@@ -818,15 +869,6 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if !errors.Is(existingErr, ErrCorpusNotAccepted) {
 		return CorpusSnapshot{}, existingErr
 	}
-	rows, err := loadCorpusRecords(ctx, tx, reviewID)
-	if err != nil {
-		return CorpusSnapshot{}, err
-	}
-	if len(rows) == 0 {
-		return CorpusSnapshot{}, ErrCorpusEmpty
-	}
-	inputs := dedupInputs(rows)
-	clusters := corpus.Dedup(inputs)
 	fingerprint := corpus.SnapshotFingerprint(protocol.Fingerprint, inputs, clusters)
 	snapshotID, err := newID("SNP-")
 	if err != nil {

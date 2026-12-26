@@ -1,0 +1,35 @@
+name: Verify Nexus Scholar
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: go test ./...
+      - run: go vet ./...
+      - run: npm run types:check
+      - run: npm exec -- tsc --noEmit -p tests/regression
+      - run: npm run test:regression
+      - run: npm run setup:browser
+      # The fixture builds both the Go executable and the frontend in a temporary directory.
+      - run: npm run test:browser

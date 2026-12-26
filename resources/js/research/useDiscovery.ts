@@ -58,6 +58,10 @@ export function discoveryFieldKey(field: string): string {
     return '';
 }
 
+export function hasRunnableProvider(plan: DiscoveryPlanView): boolean {
+    return plan.plan.legs.some((leg) => !leg.skipped);
+}
+
 export function validateQuery(query: DiscoveryQuery): Record<string, string> {
     const errors: Record<string, string> = {};
     const concepts = query.concepts ?? [];
@@ -67,7 +71,8 @@ export function validateQuery(query: DiscoveryQuery): Record<string, string> {
             errors[`discovery-concept-${i}-terms`] = `At most ${MAX_TERMS} terms.`;
         }
         (concept.terms ?? []).forEach((term) => {
-            if ([...term].length > MAX_TERM_RUNES) {
+            // Match the server's Unicode code point limit.
+            if (Array.from(term).length > MAX_TERM_RUNES) {
                 errors[`discovery-concept-${i}-terms`] = `Each term is at most ${MAX_TERM_RUNES} characters.`;
             }
         });
@@ -175,8 +180,7 @@ export function useDiscovery({
         void (async () => {
             const items = await loadHistory();
             if (cancelled) return;
-            const active =
-                items.find((x) => x.status === 'running') ?? items.find((x) => x.status === 'interrupted');
+            const active = items.find((x) => x.status === 'running') ?? items.find((x) => x.status === 'interrupted');
             if (!active) return;
             try {
                 const full = await getDiscoveryRun(workspace, active.id, false);
@@ -307,7 +311,7 @@ export function useDiscovery({
     }, [workspace, options, editedQuery, limit, pageSize, fail]);
 
     const runSearch = useCallback(async () => {
-        if (!plan) return;
+        if (!plan || !hasRunnableProvider(plan)) return;
         setBusy('run');
         setError('');
         setFieldErrors({});
@@ -371,13 +375,7 @@ export function useDiscovery({
         setError('');
         setNotice('');
         try {
-            const source = await handOffDiscoveryRun(
-                workspace,
-                reviewId,
-                run.id,
-                label.trim(),
-                handoffKey.current,
-            );
+            const source = await handOffDiscoveryRun(workspace, reviewId, run.id, label.trim(), handoffKey.current);
             handoffKey.current = '';
             setStaged(source);
             setNotice(`Staged ${source.record_count} records in Corpus. Accept the corpus to freeze them.`);

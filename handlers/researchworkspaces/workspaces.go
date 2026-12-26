@@ -12,10 +12,10 @@ import (
 	"app/internal/ai"
 	"app/internal/assistance"
 	"app/internal/citations"
-	"app/internal/discovery"
 	"app/internal/inception"
 	"app/internal/localauth"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
@@ -50,7 +50,7 @@ type Store interface {
 	StageSource(context.Context, string, string, string, string, string, string, []byte) (workspace.CorpusSource, error)
 	ListCorpusSources(context.Context, string, string, string) ([]workspace.CorpusSource, error)
 	PreviewCorpus(context.Context, string, string, string) (workspace.CorpusPreview, error)
-	AcceptCorpus(context.Context, string, string, string, string) (workspace.CorpusSnapshot, error)
+	AcceptCorpus(context.Context, string, string, string, string, string) (workspace.CorpusSnapshot, error)
 	GetCorpusSnapshot(context.Context, string, string, string) (workspace.CorpusSnapshot, error)
 	CreateScreeningBatch(context.Context, string, string, string, string) (workspace.ScreeningBatch, error)
 	GetScreeningBatch(context.Context, string, string, string, string, string, bool) (workspace.ScreeningBatch, error)
@@ -86,6 +86,7 @@ type Store interface {
 	DeleteAIConnection(context.Context, string, string) (workspace.SettingsView, error)
 	ActivateAIConnection(context.Context, string, string) (workspace.SettingsView, error)
 	ResolveAIConnection(context.Context, string) (ai.Connection, string, error)
+	AssistanceMode() string
 }
 
 var _ Store = (*workspace.Store)(nil)

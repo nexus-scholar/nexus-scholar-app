@@ -201,7 +201,26 @@ function MetaTip({ label, text }: { label: string; text: string }) {
     );
 }
 
+async function checkConnection(): Promise<AIStatus | null> {
+    try {
+        const { ai } = await getSettings();
+        if (ai.mode === 'disabled' || ai.mode === 'simulated') return ai;
+        if (ai.mode === 'configured' && ai.available && ai.provider && ai.model && Array.isArray(ai.connections))
+            return ai;
+    } catch {
+        // Manual prompt exchange remains usable if settings cannot be read.
+    }
+    return null;
+}
+
+function destination(ai: AIStatus) {
+    if (ai.mode !== 'configured') return ai.mode;
+    const connection = ai.connections.find((item) => item.id === ai.active_id);
+    return JSON.stringify([ai.mode, ai.active_id, ai.provider, ai.model, connection?.name, connection?.base_url]);
+}
+
 export default function AssistancePanel({
+    visible = true,
     workspace,
     draft,
     brief,
@@ -211,6 +230,7 @@ export default function AssistancePanel({
     onFreshDraft,
     onRunChange,
 }: {
+    visible?: boolean;
     workspace: string;
     draft: Draft;
     brief: string;
@@ -231,7 +251,10 @@ export default function AssistancePanel({
     const [promptText, setPromptText] = useState('');
     const [promptStatus, setPromptStatus] = useState('');
     const [promptVersion, setPromptVersion] = useState('');
-    const [aiStatus, setAIStatus] = useState<AIStatus | null>(null);
+    const [aiStatus, setAIStatus] = useState<AIStatus | null>();
+    const [retry, setRetry] = useState(0);
+    const checkID = useRef(0);
+    const [retryConflict, setRetryConflict] = useState(false);
     const [providerLabel, setProviderLabel] = useState('');
     const [pastedOutput, setPastedOutput] = useState('');
     const promptRef = useRef<HTMLTextAreaElement | null>(null);
@@ -339,22 +362,18 @@ export default function AssistancePanel({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [run?.id, run?.status === 'queued' || run?.status === 'running']);
 
-    // AI connection status only gates the Draft with AI button: the manual
-    // copy-prompt/import path works without any connection, and a failed
-    // fetch leaves the run button alone (a run reports its own provider error).
+    // The drawer remains mounted while settings can change in another view.
     useEffect(() => {
-        let cancelled = false;
-        getSettings()
-            .then((settings) => {
-                if (!cancelled) setAIStatus(settings.ai);
-            })
-            .catch(() => {
-                /* status is advisory */
-            });
+        setAIStatus(undefined);
+        if (!visible) return;
+        const id = ++checkID.current;
+        void checkConnection().then((status) => {
+            if (id === checkID.current) setAIStatus(status);
+        });
         return () => {
-            cancelled = true;
+            checkID.current++;
         };
-    }, []);
+    }, [visible, retry]);
 
     function readStoredApply(runId: string): { key: string; body: string } | null {
         try {
@@ -376,6 +395,7 @@ export default function AssistancePanel({
     }
 
     function clearCreatePending() {
+        setRetryConflict(false);
         try {
             sessionStorage.removeItem(createStoragePrefix + draft.id);
         } catch {
@@ -384,15 +404,31 @@ export default function AssistancePanel({
     }
 
     async function createRun() {
-        if (!run) setReceipt(null);
+        if (!aiStatus || aiStatus.mode === 'disabled') return;
         setBusyAction('create');
         setError('');
+        const id = checkID.current;
+        const current = await checkConnection();
+        if (id !== checkID.current || !current || destination(current) !== destination(aiStatus)) {
+            if (id === checkID.current) {
+                setAIStatus(current);
+                if (current) setError('The AI connection changed. Review the new details before trying again.');
+            }
+            setBusyAction('');
+            return;
+        }
+        if (!run) setReceipt(null);
         let pending: { key: string; body: string } | null = null;
         try {
             const saved = sessionStorage.getItem(createStoragePrefix + draft.id);
             if (saved) pending = JSON.parse(saved) as { key: string; body: string };
         } catch {
             /* optional */
+        }
+        if (pending && pending.body !== JSON.stringify({ brief })) {
+            setRetryConflict(true);
+            setBusyAction('');
+            return;
         }
         if (!pending) {
             pending = { key: crypto.randomUUID(), body: JSON.stringify({ brief }) };
@@ -645,8 +681,8 @@ export default function AssistancePanel({
                     Draft with AI
                 </CardTitle>
                 <CardDescription>
-                    A simulated (fake) provider suggests changes against saved revision {draft.revision}. Nothing
-                    changes in your draft until you review each proposal and choose Apply reviewed changes.
+                    Suggestions use saved revision {draft.revision}. Your draft changes only when you choose Apply
+                    reviewed changes.
                 </CardDescription>
             </CardHeader>
             <CardContent className="grid min-w-0 gap-4">
@@ -680,18 +716,64 @@ export default function AssistancePanel({
                         onChange={(e) => onBrief(e.target.value)}
                     />
                 </Field>
-                {aiStatus && !aiStatus.available && (
+                {retryConflict && (
+                    <Alert>
+                        <AlertDescription>
+                            An earlier request used a different brief. Check its run before starting a new one.
+                            <Button variant="outline" onClick={clearCreatePending}>
+                                Discard earlier retry
+                            </Button>
+                        </AlertDescription>
+                    </Alert>
+                )}
+                {aiStatus === undefined && <p role="status">Checking AI connection…</p>}
+                {aiStatus === null && (
+                    <Alert>
+                        <AlertDescription>
+                            Could not verify the AI connection. You can still copy a prompt or import suggestions.
+                            <Button variant="outline" onClick={() => setRetry((value) => value + 1)}>
+                                Retry connection check
+                            </Button>
+                        </AlertDescription>
+                    </Alert>
+                )}
+                {aiStatus?.mode === 'disabled' && (
                     <Alert role="status">
                         <AlertDescription className="min-w-0 break-words">
                             AI is not connected{aiStatus.reason ? `: ${aiStatus.reason}` : '.'} Set up a model
-                            connection in Settings to use Draft with AI. Copy prompt and Import suggestions still
-                            work without one.
+                            connection in Settings to use Draft with AI. Copy prompt and Import suggestions still work
+                            without one.
+                        </AlertDescription>
+                    </Alert>
+                )}
+                {aiStatus?.mode === 'simulated' && (
+                    <p role="status">Simulation runs locally. No brief or draft is sent to a model.</p>
+                )}
+                {aiStatus?.mode === 'configured' && (
+                    <Alert role="status">
+                        <AlertTitle>
+                            {aiStatus.connections.find((item) => item.id === aiStatus.active_id)?.name ||
+                                aiStatus.provider}
+                            {' · '}
+                            {aiStatus.model}
+                        </AlertTitle>
+                        <AlertDescription>
+                            Draft with AI sends your brief and saved questions, inclusion and exclusion criteria, search
+                            concepts and language scope to this model. These details may leave this device. Check the
+                            connection in Settings before sharing sensitive information.
                         </AlertDescription>
                     </Alert>
                 )}
                 <div className="flex flex-wrap items-center gap-2">
                     <Button
-                        disabled={disabled || dirty || active || busyAction !== '' || aiStatus?.available === false}
+                        disabled={
+                            disabled ||
+                            dirty ||
+                            active ||
+                            busyAction !== '' ||
+                            !aiStatus ||
+                            aiStatus.mode === 'disabled'
+                        }
                         onClick={() => void createRun()}
                     >
                         {busyAction === 'create' ? 'Starting run…' : 'Draft with AI'}
@@ -720,11 +802,6 @@ export default function AssistancePanel({
                             Still waiting for the provider. Refresh run to check again.
                         </span>
                     )}
-                    {aiStatus?.available && (
-                        <span className="text-sm text-muted-foreground">
-                            {aiStatus.provider} · {aiStatus.model}
-                        </span>
-                    )}
                 </div>
 
                 <section className="grid min-w-0 gap-3" aria-labelledby="copy-import-heading">
@@ -732,12 +809,16 @@ export default function AssistancePanel({
                         Use your own model — copy prompt, import suggestions
                     </h3>
                     <p className="text-sm text-muted-foreground">
-                        Nothing is sent by Nexus — you paste this into ChatGPT/OpenCode yourself. Nexus only receives what
-                        you paste under Import suggestions, and validates it exactly like a simulated run before anything
-                        can be applied.
+                        Copy prompt prepares your brief and saved draft details without contacting a model. If you paste
+                        the prompt into another service, that service receives it. Import suggestions validates the
+                        response you paste here.
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
-                        <Button variant="outline" disabled={disabled || busyAction !== ''} onClick={() => void copyPrompt()}>
+                        <Button
+                            variant="outline"
+                            disabled={disabled || busyAction !== ''}
+                            onClick={() => void copyPrompt()}
+                        >
                             {busyAction === 'prompt' ? 'Building prompt…' : 'Copy prompt'}
                         </Button>
                         {promptStatus && (
@@ -749,9 +830,7 @@ export default function AssistancePanel({
                     </div>
                     {promptText && (
                         <Field>
-                            <FieldLabel htmlFor="assistance-prompt">
-                                Prompt to copy (exactly what leaves this device, if you copy it)
-                            </FieldLabel>
+                            <FieldLabel htmlFor="assistance-prompt">Prompt to review before sharing</FieldLabel>
                             <Textarea
                                 id="assistance-prompt"
                                 className="field-sizing-fixed"

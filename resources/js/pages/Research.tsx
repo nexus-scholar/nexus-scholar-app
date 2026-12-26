@@ -148,6 +148,7 @@ export default function Research() {
             workspaces={session.workspaces}
             workspace={workspace}
             drafts={session.drafts}
+            draftsStatus={session.draftsStatus}
             draftId={draft?.id}
             name={session.name}
             busy={busy}
@@ -157,6 +158,7 @@ export default function Research() {
             onName={session.setName}
             onCreateWorkspace={createWorkspace}
             onCreateDraft={createDraft}
+            onRetryDrafts={() => void session.loadDrafts(workspace)}
             onOpenDraft={openDraft}
             onDownloadBackup={() => void session.downloadBackup()}
         />
@@ -256,15 +258,57 @@ export default function Research() {
                         <div className={view === 'draft' ? 'grid min-w-0 gap-4' : 'hidden'}>
                             {!workspace && (
                                 <section className={panel}>
-                                    <h2 className="font-serif text-4xl">Create your first workspace</h2>
-                                    <p className="mt-2 text-zinc-600">
-                                        Workspaces keep each review’s drafts, protocol and audit history together. Use
-                                        the workspace panel to create one.
-                                    </p>
+                                    {session.workspaceStatus === 'loading' ? (
+                                        <h2 role="status" className="font-serif text-4xl">
+                                            Loading saved workspaces…
+                                        </h2>
+                                    ) : session.workspaceStatus === 'error' ? (
+                                        <>
+                                            <h2 className="font-serif text-4xl">Could not load saved workspaces.</h2>
+                                            <button
+                                                className={button}
+                                                disabled={busy}
+                                                onClick={() => void session.loadWorkspaces()}
+                                            >
+                                                Retry loading workspaces
+                                            </button>
+                                        </>
+                                    ) : session.workspaces.length > 0 ? (
+                                        <>
+                                            <h2 className="font-serif text-4xl">
+                                                Select a saved workspace to reopen your research.
+                                            </h2>
+                                            <p className="mt-2 text-zinc-600">
+                                                Use the Workspace menu above to see your review drafts.
+                                            </p>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <h2 className="font-serif text-4xl">Create your first workspace</h2>
+                                            <p className="mt-2 text-zinc-600">
+                                                Workspaces keep each review's drafts, protocol and audit history
+                                                together. Use the workspace panel to create one.
+                                            </p>
+                                        </>
+                                    )}
                                     <RestorePanel flow={session.restore} />
                                 </section>
                             )}
-                            {workspace && !draft && (
+                            {workspace && !draft && session.draftsStatus !== 'loaded' && (
+                                <section className={panel}>
+                                    <h2 className="font-serif text-4xl">
+                                        {session.draftsStatus === 'error'
+                                            ? 'Drafts are unavailable'
+                                            : 'Opening your workspace…'}
+                                    </h2>
+                                    {session.draftsStatus === 'error' && (
+                                        <p className="mt-2 text-zinc-600">
+                                            Use Retry loading drafts in the Reviews panel.
+                                        </p>
+                                    )}
+                                </section>
+                            )}
+                            {workspace && !draft && session.draftsStatus === 'loaded' && (
                                 <section className={panel}>
                                     <h2 className="font-serif text-4xl">Build your protocol</h2>
                                     <p className="mt-2 text-zinc-600">
@@ -328,6 +372,7 @@ export default function Research() {
                                     >
                                         <AssistancePanel
                                             key={draft.id}
+                                            visible={aiOpen && view === 'draft'}
                                             workspace={workspace}
                                             draft={draft}
                                             brief={brief}

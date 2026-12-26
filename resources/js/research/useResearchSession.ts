@@ -24,9 +24,11 @@ export type Navigate = (target: 'draft' | 'protocol') => void;
 
 export function useResearchSession(navigate?: Navigate) {
     const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+    const [workspaceStatus, setWorkspaceStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
     const [workspace, setWorkspace] = useState('');
     const [name, setName] = useState('');
     const [drafts, setDrafts] = useState<Draft[]>([]);
+    const [draftsStatus, setDraftsStatus] = useState<'idle' | 'loading' | 'loaded' | 'error'>('idle');
     const [draft, setDraft] = useState<Draft | null>(null);
     const [snapshot, setSnapshot] = useState<Snapshot>(blank);
     const [preview, setPreview] = useState<Preview | null>(null);
@@ -47,6 +49,7 @@ export function useResearchSession(navigate?: Navigate) {
     const [restoreMessage, setRestoreMessage] = useState('');
     const auditGenerations = useRef<Record<string, number>>({});
     const workspaceGeneration = useRef(0);
+    const catalogGeneration = useRef(0);
     const selectionGeneration = useRef(0);
 
     const dirty = !!draft && JSON.stringify(snapshot) !== JSON.stringify(draft.snapshot);
@@ -81,20 +84,29 @@ export function useResearchSession(navigate?: Navigate) {
     }, []);
 
     async function loadWorkspaces() {
+        const generation = ++catalogGeneration.current;
+        setWorkspaceStatus('loading');
         try {
-            setWorkspaces((await request<{ items: Workspace[] }>(base)).items);
-        } catch (e) {
-            setError((e as Error).message);
+            const result = await request<{ items: Workspace[] }>(base);
+            if (generation !== catalogGeneration.current) return;
+            setWorkspaces(result.items);
+            setWorkspaceStatus('loaded');
+        } catch {
+            if (generation === catalogGeneration.current) setWorkspaceStatus('error');
         }
     }
 
     async function loadDrafts(w: string) {
         const generation = ++workspaceGeneration.current;
+        setDraftsStatus('loading');
         try {
             const result = await request<{ items: Draft[] }>(`${base}/${encodeURIComponent(w)}/drafts`);
-            if (generation === workspaceGeneration.current) setDrafts(result.items);
-        } catch (e) {
-            if (generation === workspaceGeneration.current) setError((e as Error).message);
+            if (generation === workspaceGeneration.current) {
+                setDrafts(result.items);
+                setDraftsStatus('loaded');
+            }
+        } catch {
+            if (generation === workspaceGeneration.current) setDraftsStatus('error');
         }
     }
 
@@ -153,7 +165,10 @@ export function useResearchSession(navigate?: Navigate) {
         setError('');
         navigate?.('draft');
         if (w) void loadDrafts(w);
-        else workspaceGeneration.current++;
+        else {
+            workspaceGeneration.current++;
+            setDraftsStatus('idle');
+        }
     }
 
     function edit(field: string, value: unknown) {
@@ -519,10 +534,12 @@ export function useResearchSession(navigate?: Navigate) {
 
     return {
         workspaces,
+        workspaceStatus,
         workspace,
         name,
         setName,
         drafts,
+        draftsStatus,
         draft,
         snapshot,
         preview,
@@ -544,6 +561,8 @@ export function useResearchSession(navigate?: Navigate) {
         snapshotLanguageOrigin,
         restore,
         selectWorkspace,
+        loadWorkspaces,
+        loadDrafts,
         open,
         openFromList,
         edit,

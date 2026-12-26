@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 // Leg statuses. Complete, capped, failed and skipped follow discovery's leg

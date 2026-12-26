@@ -94,6 +94,19 @@ func (s *Store) SetAssistanceProvider(p assistance.Provider) {
 	s.assistanceProvider = p
 }
 
+// AssistanceMode reports whether assistance uses the deterministic local
+// provider, a model gateway, or an unsupported provider implementation.
+func (s *Store) AssistanceMode() string {
+	switch s.provider().(type) {
+	case *assistance.Fake:
+		return "simulated"
+	case *assistance.GatewayProvider:
+		return "configured"
+	default:
+		return "disabled"
+	}
+}
+
 func (s *Store) provider() assistance.Provider {
 	s.assistanceMu.Lock()
 	defer s.assistanceMu.Unlock()

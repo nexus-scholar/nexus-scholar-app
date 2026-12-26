@@ -21,7 +21,7 @@ const (
 	FormatRIS  = "ris"
 	FormatNBIB = "nbib"
 
-	DedupAlgorithmVersion = "corpus-dedup-v1"
+	DedupAlgorithmVersion = "corpus-dedup-v2"
 
 	RuleDOI       = "doi"
 	RuleFuzzy     = "fuzzy_title_author_year"
@@ -475,12 +475,12 @@ func normalizedTitleOf(record Record) string {
 // Dedup clusters records deterministically. Tier 1 unions records sharing a
 // normalized DOI (rule "doi"). Tier 2 unions records with equal normalized
 // titles, equal normalized first-author surnames, and years present within
-// one (rule "fuzzy_title_author_year"). Clusters are ordered by their first
+// one (rule "fuzzy_title_author_year") unless the connected group has
+// conflicting DOIs. Clusters are ordered by their first
 // member; the representative is the first member and the display abstract
 // is the first non-empty abstract among members in input order.
 func Dedup(records []DedupRecord) []Cluster {
 	n := len(records)
-	uf := newUnionFind(n)
 	doiPairs := [][2]int{}
 	byDOI := map[string]int{}
 	for i, record := range records {
@@ -489,7 +489,6 @@ func Dedup(records []DedupRecord) []Cluster {
 		}
 		doi := *record.DOINormalized
 		if first, ok := byDOI[doi]; ok {
-			uf.union(first, i)
 			doiPairs = append(doiPairs, [2]int{first, i})
 		} else {
 			byDOI[doi] = i
@@ -517,8 +516,31 @@ func Dedup(records []DedupRecord) []Cluster {
 			if diff > 1 {
 				continue
 			}
-			uf.union(i, j)
 			fuzzyPairs = append(fuzzyPairs, [2]int{i, j})
+		}
+	}
+	// Find fuzzy-connected regions before deduplicating. If a region contains
+	// multiple known DOIs, its DOI-less records are ambiguous bridges and none
+	// of its fuzzy matches are safe to apply. This makes the result independent
+	// of pair iteration order while still retaining equal-DOI matches.
+	connectivity := newUnionFind(n)
+	for _, pair := range doiPairs {
+		connectivity.union(pair[0], pair[1])
+	}
+	for _, pair := range fuzzyPairs {
+		connectivity.union(pair[0], pair[1])
+	}
+	doiCount := make(map[int]int)
+	for _, first := range byDOI {
+		doiCount[connectivity.find(first)]++
+	}
+	uf := newUnionFind(n)
+	for _, pair := range doiPairs {
+		uf.union(pair[0], pair[1])
+	}
+	for _, pair := range fuzzyPairs {
+		if doiCount[connectivity.find(pair[0])] <= 1 {
+			uf.union(pair[0], pair[1])
 		}
 	}
 	members := map[int][]int{}

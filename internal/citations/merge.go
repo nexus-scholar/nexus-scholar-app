@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 // endpointKey is the stable identity of a normalized endpoint. Provider and
@@ -160,5 +160,13 @@ func appendLegRef(refs []LegRef, reference LegRef) []LegRef {
 
 func cloneRecord(record discovery.Record) discovery.Record {
 	record.Authors = append([]string(nil), record.Authors...)
+	// Citation pages bypass the engine's search result sanitization.
+	record.Metadata = discovery.SanitizeMetadata(record.Metadata)
+	if record.OpenAccess != nil {
+		record.OpenAccess = new(*record.OpenAccess)
+	}
+	if record.Year != nil {
+		record.Year = new(*record.Year)
+	}
 	return record
 }

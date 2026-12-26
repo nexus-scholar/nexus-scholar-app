@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"app/internal/discovery"
 	"app/internal/recon"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func reconDiscoveryRun(t *testing.T, ctx context.Context, s *Store, actor, workspaceID, draftID, key string, records ...discovery.Record) DiscoveryRun {

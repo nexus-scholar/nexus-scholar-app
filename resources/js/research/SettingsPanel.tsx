@@ -170,8 +170,7 @@ export default function SettingsPanel() {
                 <CardHeader>
                     <CardTitle id="settings-contact-title" role="heading" aria-level={3}>Contact email</CardTitle>
                     <CardDescription>
-                        Sent to Crossref (polite pool) and PubMed when live discovery runs. Not set yet - discovery is not
-                        built; stored for later.
+                        Live searches can share this email with Crossref and PubMed to identify your requests.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -200,7 +199,7 @@ export default function SettingsPanel() {
                     <FieldGroup>
                         <FieldSet>
                             <FieldLegend variant="label" className="flex flex-wrap items-center gap-2">
-                                OpenAlex (required later)
+                                OpenAlex (optional)
                                 {settings && <KeyBadge status={settings.discovery.openalex_api_key} />}
                             </FieldLegend>
                             <PasswordField
