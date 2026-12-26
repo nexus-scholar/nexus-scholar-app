@@ -469,49 +469,72 @@ test('possible duplicates stay separate before acceptance', async ({ app }) => {
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const data = 'TY  - JOUR\nTI  - Candidate study\nAU  - Example, R.\nPY  - 2024\nER  -\n'.repeat(2) + 'TY  - JOUR\nTI  - Separate study\nAU  - Example, R.\nPY  - 2024\nER  -\n';
+    const data =
+        'TY  - JOUR\nTI  - Candidate study\nAU  - Example, R.\nPY  - 2024\nER  -\n'.repeat(2) +
+        'TY  - JOUR\nTI  - Separate study\nAU  - Example, R.\nPY  - 2024\nER  -\n';
     await app.getByLabel('Source label').fill('Candidates');
-    await app.locator('#corpus-source-file').setInputFiles({name:'candidates.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
-    await button(app,'Stage source').click();
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'candidates.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
     await expect(app.getByText('Possible duplicates (1)')).toBeVisible();
     await app.getByText('Possible pair 1').click();
     await expect(app.getByText('Match evidence')).toBeVisible();
-    await expect(app.getByText('These records remain separate studies for screening. Review the evidence before accepting.')).toBeVisible();
+    await expect(app.getByText('Candidates · record 1')).toBeVisible();
+    await expect(app.getByText('Candidates · record 2')).toBeVisible();
+    await expect(app.getByText(/year difference 0/)).toBeVisible();
+    await expect(
+        app.getByText('These records remain separate studies for screening. Review the evidence before accepting.'),
+    ).toBeVisible();
+    await button(app, 'Accept corpus').click();
+    await expect(app.getByText('These records remain separate studies for screening.', { exact: true })).toBeVisible();
+    await expect(app.getByText(/Review the evidence before accepting/)).toHaveCount(0);
 });
 test('candidate conflicts and truncation are disclosed', async ({ app }) => {
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    await app.route('**/corpus/preview', async route => {
+    await app.route('**/corpus/preview', async (route) => {
         const response = await route.fetch();
-        if (!response.ok()) return route.fulfill({response});
+        if (!response.ok()) return route.fulfill({ response });
         const preview = await response.json();
         if (preview.candidates.length) {
             preview.candidates[0].conflicts = ['conflicting_doi'];
+            preview.candidates[0].evidence = [{ rule: 'pmid', identifier: '123', year_delta: 0 }];
             preview.candidates_truncated = true;
             preview.max_candidates = 1;
         }
-        await route.fulfill({response, json:preview});
+        await route.fulfill({ response, json: preview });
     });
     const data = 'TY  - JOUR\nTI  - Candidate study\nAU  - Example, R.\nPY  - 2024\nER  -\n'.repeat(2);
     await app.getByLabel('Source label').fill('Candidates');
-    await app.locator('#corpus-source-file').setInputFiles({name:'candidates.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
-    await button(app,'Stage source').click();
-    await expect(app.getByRole('alert').filter({hasText:'candidate list is incomplete'})).toBeVisible();
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'candidates.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
+    await expect(app.getByRole('alert').filter({ hasText: 'candidate list is incomplete' })).toBeVisible();
     await app.getByText('Possible pair 1').click();
     await expect(app.getByText('Conflicts: conflicting doi')).toBeVisible();
+    await expect(app.getByText('pmid 123', { exact: false })).toBeVisible();
+    await expect(app.getByText(/year difference/)).toHaveCount(0);
 });
 test('automatic DOI grouping is distinct from an empty candidate list', async ({ app }) => {
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const data = 'TY  - JOUR\nTI  - Grouped study\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(2);
+    const data = 'TY  - JOUR\nTI  - Grouped study\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(
+        2,
+    );
     await app.getByLabel('Source label').fill('DOI group');
-    await app.locator('#corpus-source-file').setInputFiles({name:'group.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
-    await button(app,'Stage source').click();
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'group.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
     await expect(app.getByText('Possible duplicates (0)')).toBeVisible();
-    await expect(app.getByText('No possible duplicate pairs were reported in the available suggestions.')).toBeVisible();
-    await expect(app.getByText('Records grouped automatically')).toBeVisible();
-    await app.getByText('Automatically grouped', {exact:false}).click();
-    await expect(app.getByText('Grouped study', {exact:true}).first()).toBeVisible();
+    await expect(
+        app.getByText('No possible duplicate pairs were reported in the available suggestions.'),
+    ).toBeVisible();
+    await expect(app.getByText('Records grouped automatically').locator('..')).toContainText('2');
+    await app.getByText('Automatically grouped', { exact: false }).click();
+    await expect(app.getByText('Grouped study', { exact: true }).first()).toBeVisible();
 });
