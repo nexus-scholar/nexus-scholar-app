@@ -78,6 +78,14 @@ func TestJSContractsMatchGoWireTypes(t *testing.T) {
 			RequiredAcknowledgments: []string{"IMMUTABLE_PROTOCOL_V1"},
 			ExpiresAt:               "2026-12-10T12:30:00Z",
 		},
+		"corpus_preview": workspace.CorpusPreview{
+			PreviewDigest: "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			RecordCount:   1, StudyCount: 1,
+			Studies: []workspace.CorpusStudy{{
+				RepresentativeRecordID: "REC-1", Rule: "singleton",
+				Records: []workspace.CorpusRecord{{ID: "REC-1", SourceID: "SRC-1", Position: 1, Authors: []string{"Example, R."}}},
+			}},
+		},
 		"confirmation": receipt,
 		"protocol": workspace.Protocol{
 			Confirmation: receipt, CanonicalBytes: []byte(`{"protocol_id":"PRO-example"}`),

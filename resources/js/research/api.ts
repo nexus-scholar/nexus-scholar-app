@@ -211,7 +211,7 @@ export type CorpusStudy = {
     rule: string;
     records: CorpusRecord[];
 };
-export type CorpusPreview = { record_count: number; study_count: number; studies: CorpusStudy[] };
+export type CorpusPreview = { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[] };
 export type CorpusSnapshot = {
     id: string;
     review_id: string;

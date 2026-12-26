@@ -338,7 +338,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 		headers := headersFor(h, t)
 		headers["Idempotency-Key"] = key
 		headers["Content-Type"] = "application/json"
-		st, body := h.request(t, "POST", corpusBase+"/accept", "{}", headers)
+		st, body := h.request(t, "POST", corpusBase+"/accept", acceptanceBody(t, preview), headers)
 		var snapshot workspace.CorpusSnapshot
 		_ = json.Unmarshal(body, &snapshot)
 		return st, snapshot, body
@@ -459,18 +459,40 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 		t.Fatalf("restored sources: %+v %v", restoredSources, err)
 	}
 
-	// Tampering with the bound protocol fingerprint refuses acceptance.
+	// Use an otherwise valid request so only the damaged protocol causes refusal.
+	bomBase := strings.TrimSuffix(bomPath, "/sources")
+	bomAccept := currentAcceptanceBody(t, h, bomBase)
 	if _, err := db.Exec(`UPDATE protocol_versions SET fingerprint='sha256:tampered' WHERE review_id=?`, review2); err != nil {
 		t.Fatal(err)
 	}
 	headers := headersFor(h, t)
 	headers["Idempotency-Key"] = "accept-tampered"
 	headers["Content-Type"] = "application/json"
-	if status, body := h.request(t, "POST", "/api/v1/research/workspaces/"+ws.ID+"/reviews/"+review2+"/corpus/accept", "{}", headers); status >= 300 {
-		_ = body
-	} else {
-		t.Fatalf("tampered accept succeeded: %d %s", status, body)
+	if status, body := h.request(t, "POST", bomBase+"/accept", bomAccept, headers); status != http.StatusConflict || !strings.Contains(string(body), "INTEGRITY_FAILURE") {
+		t.Fatalf("tampered protocol: %d %s", status, body)
 	}
+}
+
+func acceptanceBody(t *testing.T, preview workspace.CorpusPreview) string {
+	t.Helper()
+	if preview.PreviewDigest == "" {
+		t.Fatal("missing corpus preview digest")
+	}
+	body, err := json.Marshal(map[string]string{"preview_digest": preview.PreviewDigest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+func currentAcceptanceBody(t *testing.T, h *researchHTTP, base string) string {
+	t.Helper()
+	status, body := h.request(t, "GET", base+"/preview", "", headersFor(h, t))
+	var preview workspace.CorpusPreview
+	if status != http.StatusOK || json.Unmarshal(body, &preview) != nil {
+		t.Fatalf("load preview: %d %s", status, body)
+	}
+	return acceptanceBody(t, preview)
 }
 
 const workspaceSchemaLatestForTest = 11

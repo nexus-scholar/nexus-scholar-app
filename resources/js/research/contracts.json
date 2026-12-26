@@ -16,6 +16,28 @@
     ],
     "event_id": "EVT-0123456789abcdef0123456789abcdef"
   },
+  "corpus_preview": {
+    "preview_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "record_count": 1,
+    "study_count": 1,
+    "studies": [
+      {
+        "id": "",
+        "representative_record_id": "REC-1",
+        "rule": "singleton",
+        "records": [
+          {
+            "id": "REC-1",
+            "source_id": "SRC-1",
+            "position": 1,
+            "authors": [
+              "Example, R."
+            ]
+          }
+        ]
+      }
+    ]
+  },
   "draft": {
     "id": "DRF-0123456789abcdef0123456789abcdef",
     "revision": 2,

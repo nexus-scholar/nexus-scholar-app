@@ -52,7 +52,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 	headers := headersFor(h, t)
 	headers["Idempotency-Key"] = "accept-screening"
 	headers["Content-Type"] = "application/json"
-	status, body := h.request(t, "POST", corpusBase+"/accept", "{}", headers)
+	status, body := h.request(t, "POST", corpusBase+"/accept", currentAcceptanceBody(t, h, corpusBase), headers)
 	if status != http.StatusCreated {
 		t.Fatalf("accept: %d %s", status, body)
 	}

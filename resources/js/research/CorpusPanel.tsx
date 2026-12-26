@@ -15,7 +15,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
-import type { CorpusPreview, CorpusRecord, CorpusSnapshot, CorpusSource, CorpusStudy } from './api';
+import type { CorpusPreview, CorpusRecord, CorpusSnapshot, CorpusSource, CorpusStudy, Problem } from './api';
 import { base, problem, request, xsrfToken } from './api';
 
 type Props = {
@@ -150,16 +150,18 @@ export default function CorpusPanel({
     const [message, setMessage] = useState('');
     const [loading, setLoading] = useState(true);
     const [stageOpen, setStageOpen] = useState(false);
-    const acceptKey = useRef(key());
+    const acceptKey = useRef<{ digest: string; value: string } | null>(null);
     const hasLoaded = useRef(false);
 
     const corpusPath = `${base}/${encodeURIComponent(workspace)}/reviews/${encodeURIComponent(reviewId)}/corpus`;
 
     const reload = useCallback(async () => {
         try {
+            // A source staged between reads must invalidate the preview, never be accepted unseen.
+            const nextPreview = await request<CorpusPreview>(`${corpusPath}/preview`);
             const listed = await request<{ items: CorpusSource[] }>(`${corpusPath}/sources`);
             setSources(listed.items ?? []);
-            setPreview(await request<CorpusPreview>(`${corpusPath}/preview`));
+            setPreview(nextPreview);
         } catch (e) {
             setMessage((e as Error).message);
             return;
@@ -209,14 +211,27 @@ export default function CorpusPanel({
     }
 
     async function accept() {
+        if (!preview?.preview_digest) return;
+        const digest = preview.preview_digest;
+        if (acceptKey.current?.digest !== digest) acceptKey.current = { digest, value: key() };
         setBusy('accept');
         setMessage('');
         try {
-            const result = await request<CorpusSnapshot>(`${corpusPath}/accept`, 'POST', '{}', acceptKey.current);
+            const result = await request<CorpusSnapshot>(
+                `${corpusPath}/accept`,
+                'POST',
+                JSON.stringify({ preview_digest: digest }),
+                acceptKey.current.value,
+            );
             onSnapshot(result);
             await reload();
         } catch (e) {
             setMessage((e as Error).message);
+            if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') {
+                setPreview(null);
+                setLoading(true);
+                await reload();
+            }
         } finally {
             setBusy('');
         }
@@ -285,7 +300,10 @@ export default function CorpusPanel({
                                     <Button onClick={onOpenScreening}>Open screening</Button>
                                 )}
                                 {!accepted && preview && preview.record_count > 0 && (
-                                    <Button disabled={busy !== '' || disabled} onClick={() => void accept()}>
+                                    <Button
+                                        disabled={busy !== '' || disabled || !preview.preview_digest}
+                                        onClick={() => void accept()}
+                                    >
                                         {busy === 'accept' && <Spinner />}
                                         Accept corpus
                                     </Button>

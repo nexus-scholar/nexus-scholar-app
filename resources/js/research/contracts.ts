@@ -4,11 +4,12 @@
 // tsc fails if a fixture no longer matches the hand-written types in api.ts.
 import fixtures from './contracts.json';
 
-import type { Draft, Preview, Readback, Receipt, RestoreInspection, RestoreStatus, Workspace } from './api';
+import type { CorpusPreview, Draft, Preview, Readback, Receipt, RestoreInspection, RestoreStatus, Workspace } from './api';
 
 export const workspaceContract: Workspace = fixtures.workspace;
 export const draftContract: Draft = fixtures.draft;
 export const previewContract: Preview = fixtures.preview;
+export const corpusPreviewContract: CorpusPreview = fixtures.corpus_preview;
 export const receiptContract: Receipt = fixtures.confirmation;
 export const protocolContract: Readback = fixtures.protocol;
 export const restoreInspectionContract: RestoreInspection = fixtures.restore_inspection;

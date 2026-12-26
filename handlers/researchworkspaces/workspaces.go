@@ -50,7 +50,7 @@ type Store interface {
 	StageSource(context.Context, string, string, string, string, string, string, []byte) (workspace.CorpusSource, error)
 	ListCorpusSources(context.Context, string, string, string) ([]workspace.CorpusSource, error)
 	PreviewCorpus(context.Context, string, string, string) (workspace.CorpusPreview, error)
-	AcceptCorpus(context.Context, string, string, string, string) (workspace.CorpusSnapshot, error)
+	AcceptCorpus(context.Context, string, string, string, string, string) (workspace.CorpusSnapshot, error)
 	GetCorpusSnapshot(context.Context, string, string, string) (workspace.CorpusSnapshot, error)
 	CreateScreeningBatch(context.Context, string, string, string, string) (workspace.ScreeningBatch, error)
 	GetScreeningBatch(context.Context, string, string, string, string, string, bool) (workspace.ScreeningBatch, error)
