@@ -189,6 +189,16 @@ test('NS-007: Recon should not direct a confirmed draft to a draft-only search',
     const page = renderToStaticMarkup(<ReconPanel workspace="w1" draft={draft} view="recon" disabled={false} />);
     expect(page.includes('No completed discovery run to freeze')).toBe(true);
     expect(page.includes('Run a search against this draft in Find')).toBe(false);
+    expect(page).toContain('Find searches the approved review');
+    const editable = renderToStaticMarkup(
+        <ReconPanel
+            workspace="w1"
+            draft={{ ...draft, state: 'draft', review_id: undefined }}
+            view="recon"
+            disabled={false}
+        />,
+    );
+    expect(editable).toContain('Draft searches are unavailable in Find');
 });
 
 test('NS-008: assistance must not promise that the gateway uses a fake provider', () => {

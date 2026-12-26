@@ -145,6 +145,45 @@ test('NS-004 offline plans explain why search is blocked and leave history empty
     expect((await history.json()).items).toEqual([]);
 });
 
+test('NS-007 approved reviews explain why Find cannot supply Recon evidence', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Recon');
+    await expect(app.getByText('No completed discovery run to freeze')).toBeVisible();
+    await expect(app.getByText(/Run a search against this draft in Find/)).toHaveCount(0);
+    await expect(app.getByText(/Find searches the approved review/)).toBeVisible();
+});
+
+test('NS-007 only a matching draft revision is offered from synthetic run history', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    const run = {
+        id: 'matching',
+        scope: { kind: 'draft', id: ids.draftId },
+        scope_digest: ids.digest,
+        status: 'succeeded',
+        created_at: '2026-01-01T12:00:00Z',
+        record_count: 3,
+    };
+    await app.route(`**/discovery/runs?scope_id=${ids.draftId}`, (route) =>
+        route.fulfill({
+            json: {
+                items: [
+                    run,
+                    { ...run, id: 'old', scope_digest: 'earlier-revision' },
+                    { ...run, id: 'harvest', scope: { kind: 'review', id: ids.reviewId } },
+                ],
+            },
+        }),
+    );
+    await app.reload();
+    await openReview(app, ids, 'Recon');
+    await app.getByLabel('Completed discovery run').click();
+    const choices = app.getByRole('listbox').getByRole('option');
+    await expect(choices).toHaveCount(1);
+    await choices.click();
+    await expect(button(app, 'Freeze origin')).toBeEnabled();
+});
+
 async function stage(page, first, last) {
     if (first > 1) await button(page, 'Add source').click();
     let data = '';

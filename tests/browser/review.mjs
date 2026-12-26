@@ -64,5 +64,5 @@ export async function seedReview(ui) {
         },
         'browser-corpus-lab-confirm',
     );
-    return { workspaceId: workspace.id, reviewId: receipt.review_id };
+    return { workspaceId: workspace.id, reviewId: receipt.review_id, draftId: draft.id, digest: draft.digest };
 }

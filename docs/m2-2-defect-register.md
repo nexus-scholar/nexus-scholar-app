@@ -1,5 +1,7 @@
 # M2.2 defect register and regression baseline
 
+**M2.4c update.** NS-004 now blocks a new run with no runnable providers in the browser and server. NS-007 explains when draft evidence is unavailable. Discovery history honors the requested scope, and Recon checks the draft revision before offering a run. See the [discovery verification](m2-3-1-browser-checks.md#m24c-discovery-and-recon). NS-008 remains open.
+
 **M2.4a and M2.4b update.** NS-001, NS-002, NS-003, NS-009 and NS-015 now pass their targeted checks. See the [workspace and screening verification](m2-3-1-browser-checks.md) for scope and reproduction commands. The entries below describe the earlier baseline.
 
 This document preserves the pre-fix results. See the [M2.3 verification and test audit](m2-3-corpus-and-test-audit.md) for current NS-005 and NS-006 results and commands.

@@ -147,7 +147,7 @@ func (h Handler) indexDiscoveryRuns(r *web.Request) *web.Response {
 	if actor == "" {
 		return problem(http.StatusUnauthorized, "SESSION_REQUIRED", "", "A local session is required.")
 	}
-	runs, err := h.Store.ListDiscoveryRuns(r, actor, r.PathValue("workspace"), "")
+	runs, err := h.Store.ListDiscoveryRuns(r, actor, r.PathValue("workspace"), r.URL.Query().Get("scope_id"))
 	if err != nil {
 		return discoveryError(err)
 	}

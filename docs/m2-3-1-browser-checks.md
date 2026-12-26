@@ -15,9 +15,19 @@ Playwright builds the current Go application and frontend in a temporary directo
 
 Use `npm.cmd run test:browser -- --grep "stale preview"` to isolate the two-tab journey. Failure screenshots are written under the ignored `.test-runs/playwright/` directory. Keep these local and review them before sharing.
 
+## M2.4c discovery and Recon
+
+Run the three discovery checks with `npm.cmd run test:browser -- --grep NS-00[47]`. The complete suite now has ten journeys.
+
+- NS-004 uses the offline server's own plan. The UI explains why search is disabled. An authenticated direct submission of the same options must return HTTP 422 on the providers field and leave history empty.
+- NS-007 opens Recon for an approved review with no eligible run. Find searches the approved review and cannot create draft evidence.
+- A separate NS-007 check substitutes synthetic history only for the draft request. It offers the matching revision and excludes an earlier revision and review harvest. It stops before freezing evidence.
+
+Go tests cover mixed plans with fake providers, replay during a provider outage and scope filtering across two drafts. These checks do not execute a live provider search or add a draft search workflow to Find.
+
 ## M2.4a and M2.4b verification
 
-The current Playwright suite runs seven journeys. To repeat them with separate databases, use `npm.cmd run test:browser -- --repeat-each=2`.
+The M2.4a and M2.4b suite ran seven journeys. To repeat the current suite with separate databases, use `npm.cmd run test:browser -- --repeat-each=2`.
 
 | Area | What the browser checks |
 | --- | --- |

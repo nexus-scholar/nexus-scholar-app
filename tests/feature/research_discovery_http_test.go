@@ -213,6 +213,16 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 	if status != http.StatusUnprocessableEntity {
 		t.Fatalf("missing idempotency key: %d %s", status, body)
 	}
+	otherDraft, err := store.CreateDraft(ctx, actor, ws.ID, "discovery-draft-other-scope", draft.TemplateID, draft.TemplateVersion, draft.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRun, err := store.StartDiscovery(ctx, actor, ws.ID, "discovery-run-other-scope", workspace.DiscoveryOptions{
+		Scope: workspace.DiscoveryScope{Kind: "draft", ID: otherDraft.ID}, Purpose: discovery.PurposeExploratory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	status, body = get(base + "/runs")
 	if status != http.StatusOK {
@@ -221,8 +231,27 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 	var runs struct {
 		Items []workspace.DiscoveryRun `json:"items"`
 	}
-	if err := json.Unmarshal(body, &runs); err != nil || len(runs.Items) != 1 || runs.Items[0].ID != run.ID {
+	if err := json.Unmarshal(body, &runs); err != nil || len(runs.Items) != 2 {
 		t.Fatalf("runs: %s %v", body, err)
+	}
+	for _, test := range []struct {
+		name, scopeID, wantID string
+	}{
+		{name: "matching scope", scopeID: draft.ID, wantID: run.ID},
+		{name: "other scope", scopeID: otherDraft.ID, wantID: otherRun.ID},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			status, body := get(base + "/runs?scope_id=" + test.scopeID)
+			if status != http.StatusOK {
+				t.Fatalf("list runs: %d %s", status, body)
+			}
+			var scoped struct {
+				Items []workspace.DiscoveryRun `json:"items"`
+			}
+			if err := json.Unmarshal(body, &scoped); err != nil || len(scoped.Items) != 1 || scoped.Items[0].ID != test.wantID {
+				t.Fatalf("scoped runs: %s %v", body, err)
+			}
+		})
 	}
 	status, body = get(base + "/runs/" + run.ID)
 	if status != http.StatusOK {
