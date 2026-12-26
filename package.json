@@ -9,6 +9,8 @@
         "build:ssr": "vp build && vp build --ssr",
         "ssr": "node bootstrap/ssr/app.js",
         "types:check": "tsc --noEmit",
+        "test:browser": "node tests/browser/run.mjs",
+        "test:regression": "vitest run --config tests/regression/vitest.config.ts",
         "check": "vp check",
         "check:fix": "vp check --fix"
     },
