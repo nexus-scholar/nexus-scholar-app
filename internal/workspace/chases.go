@@ -877,6 +877,9 @@ func normalizeChaseSeeds(input []discovery.Identifier) ([]discovery.Identifier, 
 	for i, seed := range input {
 		seed.DOI = discovery.NormalizeDOI(seed.DOI)
 		seed.ProviderID = strings.TrimSpace(seed.ProviderID)
+		if syntheticDiscoveryID(seed.ProviderID) || syntheticDiscoveryID(seed.DOI) {
+			return nil, chaseInvalid(fmt.Sprintf("seeds[%d]", i), "a content fingerprint cannot be used as a citation seed")
+		}
 		if seed.DOI == "" && seed.ProviderID == "" {
 			return nil, chaseInvalid(fmt.Sprintf("seeds[%d]", i), "provide a DOI or provider identifier")
 		}

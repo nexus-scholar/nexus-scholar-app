@@ -373,7 +373,7 @@ DROP TABLE chase_candidates; DROP TABLE citation_edges; DROP TABLE chase_legs; D
 	}
 	defer db.Close()
 	var version int
-	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaCorpusMatch {
+	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaStructuredDiscovery {
 		t.Fatalf("schema version %d: %v", version, err)
 	}
 	var count int

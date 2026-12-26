@@ -495,7 +495,7 @@ func currentAcceptanceBody(t *testing.T, h *researchHTTP, base string) string {
 	return acceptanceBody(t, preview)
 }
 
-const workspaceSchemaLatestForTest = 12
+const workspaceSchemaLatestForTest = 13
 
 func headersFor(h *researchHTTP, t *testing.T) map[string]string {
 	t.Helper()

@@ -49,9 +49,9 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	year := 2024
 	store.SetDiscoveryProviders(discoveryHTTPRegistry(
 		discovery.Record{ProviderID: "exact-doi", Title: "Discovery DOI title", Authors: []string{"Rossi, Marco"},
-			Year: &year, DOI: compatSharedDOI, Abstract: "Discovery DOI abstract."},
+			Year: &year, DOI: compatSharedDOI, Abstract: "Discovery DOI abstract.", OpenAccess: new(false), Venue: "Field Studies", Type: "research-letter", URL: "https://example.org/one", Metadata: map[string]map[string]string{"openalex": {"source": "journal"}}},
 		discovery.Record{ProviderID: "weak-match", Title: "CANOPY SEGMENTATION", Authors: []string{"Lee, Avery"},
-			Year: &year, Abstract: "Discovery weak-match abstract."},
+			Year: &year, Abstract: "Discovery weak-match abstract.", OpenAccess: new(true)},
 	))
 	h := startResearchHTTP(t, store, actor)
 	h.login(t)
@@ -97,6 +97,14 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 		t.Fatalf("unexpected staging lineage: upload=%+v harvest=%+v", upload, harvest)
 	}
 
+	if harvest.Records[0].Discovery == nil || harvest.Records[1].Discovery == nil {
+		t.Fatal("missing Discovery provenance")
+	}
+	closed, open := harvest.Records[0].Discovery.Record, harvest.Records[1].Discovery.Record
+	if closed.OpenAccess == nil || *closed.OpenAccess || open.OpenAccess == nil || !*open.OpenAccess || closed.Venue != "Field Studies" || closed.Type != "research-letter" || closed.URL != "https://example.org/one" || closed.Metadata["openalex"]["source"] != "journal" {
+		t.Fatalf("structured metadata: %+v %+v", closed, open)
+	}
+
 	var preview workspace.CorpusPreview
 	read(corpusBase+"/preview", &preview)
 	doiStudy := workspace.CorpusStudy{AbstractFrom: harvest.Records[0].OccurrenceRef,
@@ -125,7 +133,7 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	if !reflect.DeepEqual(preview.CorpusMatching, matching) {
 		t.Fatalf("matching evidence: %+v", preview.CorpusMatching)
 	}
-	manifest := [][]any{{1, upload.FileName, "nbib", upload.SHA256}, {2, harvest.FileName, "ris", harvest.SHA256}}
+	manifest := [][]any{{1, upload.FileName, "nbib", upload.SHA256}, {2, harvest.FileName, "discovery", harvest.SHA256}}
 	expectedFingerprint := "sha256:" + compatSHA(mustJSON([]any{"nexus-corpus-v1", protocol, manifest, matching, wantGroups}))
 	expectedPreviewDigest := "sha256:" + compatSHA(mustJSON([]any{reviewID, expectedFingerprint, expectedStudies}))
 	if preview.RecordCount != 4 || preview.StudyCount != 3 || preview.PreviewDigest != expectedPreviewDigest ||

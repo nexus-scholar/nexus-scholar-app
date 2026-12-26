@@ -180,7 +180,7 @@ func TestProtocolMigrationPreservesDraftAndReceipt(t *testing.T) {
 	if err = db.QueryRow(`SELECT response FROM draft_requests WHERE actor='owner' AND request_key='draft'`).Scan(&after); err != nil || !bytes.Equal(before, after) {
 		t.Fatalf("receipt changed: %v", err)
 	}
-	if err = db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaCorpusMatch {
+	if err = db.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != workspaceSchemaStructuredDiscovery {
 		t.Fatalf("version %d: %v", version, err)
 	}
 	if _, err = db.Exec(`PRAGMA user_version=999`); err != nil {

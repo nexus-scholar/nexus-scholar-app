@@ -88,7 +88,7 @@ func projectRecord(r corpus.Record, seq int) CorpusRecord {
 
 func checkCorpusParser(ctx context.Context, tx *sql.Tx, reviewID string) error {
 	var mismatch bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM corpus_sources WHERE review_id=? AND parser_version<>?)`, reviewID, corpusParserVersion).Scan(&mismatch); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM corpus_sources WHERE review_id=? AND (parser_version<>? OR (discovery_run_id<>'' AND format<>'discovery')))`, reviewID, corpusParserVersion).Scan(&mismatch); err != nil {
 		return err
 	}
 	if mismatch {
