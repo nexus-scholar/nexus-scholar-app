@@ -29,7 +29,7 @@ vi.mock('@/research/useResearchSession', async (original) => {
         useResearchSession() {
             const session = actual.useResearchSession();
             if (state.selecting && !session.workspace) session.selectWorkspace(state.selecting);
-            return { ...session, workspaces: state.workspaces };
+            return { ...session, workspaceStatus: 'loaded', workspaces: state.workspaces };
         },
     };
 });
@@ -106,6 +106,7 @@ test('NS-002: a populated catalog without a selection is not first use', () => {
     state.workspaces = [{ id: 'w1', name: 'Saved review lab' }];
     const page = renderToStaticMarkup(<Research />);
     expect(page.includes('Saved review lab')).toBe(true);
+    expect(page.includes('Select a saved workspace')).toBe(true);
     expect(page.includes('Create your first workspace')).toBe(false);
 });
 

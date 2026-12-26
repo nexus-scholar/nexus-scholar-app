@@ -18,9 +18,92 @@ test('saved draft survives workspace reload', async ({ app }) => {
     const draft = app.getByRole('button', { name: /Persistence check/ });
     await expect(draft).toContainText('Revision 2');
     await app.reload();
+    await expect(app.getByText('Select a saved workspace to reopen your research.')).toBeVisible();
+    await expect(app.getByText('Create your first workspace')).toHaveCount(0);
     await app.getByLabel('Select workspace').selectOption({ label: name });
     await draft.click();
     await expect(app.locator('#draft-title')).toHaveValue(title);
+});
+
+test('NS-002 a catalog outage never looks like first use and retry restores saved workspaces', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.route(
+        '**/api/v1/research/workspaces',
+        (route) => route.fulfill({ status: 503, json: { detail: { message: 'Catalog offline' } } }),
+        { times: 1 },
+    );
+    await app.reload();
+    const retry = button(app, 'Retry loading workspaces');
+    await expect(retry).toBeVisible();
+    await expect(app.getByText('Create your first workspace')).toHaveCount(0);
+    await retry.click();
+    await expect(retry).toHaveCount(0);
+    await app.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toBeVisible();
+});
+
+test('NS-001 a failed draft request can be retried without creating a draft', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    const create = button(app, 'New Systematic draft');
+    const empty = app.getByText(/No drafts yet/);
+    const gate = Promise.withResolvers();
+    await app.route(
+        '**/workspaces/' + ids.workspaceId + '/drafts',
+        async (route) => {
+            await gate.promise;
+            await route.fulfill({ status: 503, json: { detail: { message: 'Temporary unavailability' } } });
+        },
+        { times: 1 },
+    );
+    await app.getByLabel('Select workspace').selectOption(ids.workspaceId);
+    try {
+        await expect(app.getByText(/Loading drafts/)).toBeVisible();
+        await expect(empty).toHaveCount(0);
+        await expect(create).toBeDisabled();
+    } finally {
+        gate.resolve();
+    }
+    const retry = button(app, 'Retry loading drafts');
+    await expect(retry).toBeVisible();
+    await expect(empty).toHaveCount(0);
+    await expect(create).toBeDisabled();
+    await retry.click();
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toBeVisible();
+    await expect(create).toBeEnabled();
+    await expect(retry).toHaveCount(0);
+});
+
+test('NS-001 a late response cannot replace the selected workspace’s empty draft list', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await app.getByLabel('New workspace name').fill('Empty lab');
+    await button(app, 'Create workspace').click();
+    const selector = app.getByLabel('Select workspace');
+    const empty = app.getByText(/No drafts yet/);
+    await expect(empty).toBeVisible();
+    const gate = Promise.withResolvers();
+    const path = '**/workspaces/' + ids.workspaceId + '/drafts';
+    await app.route(path, async (route) => {
+        const response = await route.fetch();
+        await gate.promise;
+        await route.fulfill({ response });
+    });
+    await selector.selectOption(ids.workspaceId);
+    let arrived;
+    try {
+        await expect(app.getByText(/Loading drafts/)).toBeVisible();
+        await selector.selectOption({ label: 'Empty lab' });
+        await expect(empty).toBeVisible();
+        arrived = app.waitForResponse(path);
+    } finally {
+        gate.resolve();
+    }
+    await (await arrived).finished();
+    await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(selector.locator('option:checked')).toHaveText('Empty lab');
+    await expect(empty).toBeVisible();
+    await expect(app.getByRole('button').filter({ hasText: intent.title })).toHaveCount(0);
 });
 
 async function openReview(page, ids, view) {
