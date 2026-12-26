@@ -667,7 +667,7 @@ function StudiesSection({
                                 setPage(0);
                             }}
                         >
-                            Duplicates only
+                            Automatically grouped
                             <span className="tabular-nums opacity-70">{count(mergedStudies)}</span>
                         </FilterChip>
                         {sources.length > 1 && (

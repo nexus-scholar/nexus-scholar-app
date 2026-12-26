@@ -501,3 +501,17 @@ test('candidate conflicts and truncation are disclosed', async ({ app }) => {
     await app.getByText('Possible pair 1').click();
     await expect(app.getByText('Conflicts: conflicting doi')).toBeVisible();
 });
+test('automatic DOI grouping is distinct from an empty candidate list', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data = 'TY  - JOUR\nTI  - Grouped study\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(2);
+    await app.getByLabel('Source label').fill('DOI group');
+    await app.locator('#corpus-source-file').setInputFiles({name:'group.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
+    await button(app,'Stage source').click();
+    await expect(app.getByText('Possible duplicates (0)')).toBeVisible();
+    await expect(app.getByText('No possible duplicate pairs were reported in the available suggestions.')).toBeVisible();
+    await expect(app.getByText('Records grouped automatically')).toBeVisible();
+    await app.getByText('Automatically grouped', {exact:false}).click();
+    await expect(app.getByText('Grouped study', {exact:true}).first()).toBeVisible();
+});
