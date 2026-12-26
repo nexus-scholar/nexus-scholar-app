@@ -114,11 +114,18 @@ func (s *Store) discoveryEngine() *discovery.Engine {
 	return discovery.NewEngine(s.discoveryRegistry)
 }
 
+func syntheticDiscoveryID(value string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "synthetic:sha256:")
+}
+
 // ResolveDiscoveryIdentifier exposes the optional known-item capability to
 // modules that need a single record rather than a search run.
 func (s *Store) ResolveDiscoveryIdentifier(ctx context.Context, actor, workspaceID, provider string, id discovery.Identifier) (discovery.Record, error) {
 	if _, err := s.Get(ctx, actor, workspaceID); err != nil {
 		return discovery.Record{}, err
+	}
+	if syntheticDiscoveryID(id.ProviderID) || syntheticDiscoveryID(id.DOI) {
+		return discovery.Record{}, discoveryInvalid("identifier", "A content fingerprint cannot be used for lookup.")
 	}
 	return s.discoveryEngine().Resolve(ctx, provider, id)
 }

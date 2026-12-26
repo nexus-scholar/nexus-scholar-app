@@ -24,7 +24,7 @@ AI assistance is optional. Draft with AI sends the brief and saved draft details
 
 Requires Go 1.27.5+ and Node.js 22.18+ on the 22.x line or 24.11+. Windows is the tested platform.
 
-Use a fresh data root for this development version. Discovery plans use the Scholar Discovery v0.1.0 format. Older search history uses different fingerprints and has no migration path in this branch.
+Use a fresh data root for this development version. The application uses Scholar Discovery v0.1.1. Older search history uses different fingerprints and has no migration path in this branch.
 
 ~~~powershell
 npm.cmd ci
@@ -38,9 +38,11 @@ The launcher opens a browser session on a loopback address. Workspace data is st
 
 Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexus-scholar/scholar-discovery) provides search planning, execution, provider adapters and identifier lookup as a pinned Go dependency. [Scholar Corpus v0.1.1](https://github.com/nexus-scholar/scholar-corpus/releases/tag/v0.1.1) parses RIS and NBIB and groups records with consistent validated DOI evidence. Nexus Scholar controls protocol authorization, citation chasing, persistence, audit history and corpus acceptance. Laravel for Go serves the application, and React renders the Review Desk.
 
+Discovery staging freezes the ordered normalized records as JSON. Each occurrence carries its run ID, zero-based ordinal and complete Discovery record, including provider metadata and open-access status. Synthetic provider IDs identify content only. Discovery duplicate hints do not determine study membership. Uploaded RIS and NBIB exports retain their original bytes.
+
 The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate screening studies. The limit of 10,000 applies only to suggestions. The current UI does not display the candidate list.
 
-Use a fresh workspace for this version. Workspace schema 12 adds parser and matching provenance. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
+Use a fresh workspace for this version. Workspace schema 13 adds a distinct Discovery source format. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
 
 ~~~powershell
 go test ./...

@@ -19,18 +19,19 @@ import (
 var ErrStaleDraft = errors.New("stale draft revision")
 
 const (
-	workspaceSchemaV1          = 1
-	workspaceSchemaDrafts      = 2
-	workspaceSchemaProtocols   = 3
-	workspaceSchemaAssistance  = 4
-	workspaceSchemaCorpus      = 5
-	workspaceSchemaScreening   = 6
-	workspaceSchemaDiscovery   = 7
-	workspaceSchemaHandoff     = 8
-	workspaceSchemaRecon       = 9
-	workspaceSchemaBindings    = 10
-	workspaceSchemaChases      = 11
-	workspaceSchemaCorpusMatch = 12
+	workspaceSchemaV1                  = 1
+	workspaceSchemaDrafts              = 2
+	workspaceSchemaProtocols           = 3
+	workspaceSchemaAssistance          = 4
+	workspaceSchemaCorpus              = 5
+	workspaceSchemaScreening           = 6
+	workspaceSchemaDiscovery           = 7
+	workspaceSchemaHandoff             = 8
+	workspaceSchemaRecon               = 9
+	workspaceSchemaBindings            = 10
+	workspaceSchemaChases              = 11
+	workspaceSchemaCorpusMatch         = 12
+	workspaceSchemaStructuredDiscovery = 13
 )
 
 type StaleDraftError struct {
@@ -83,10 +84,10 @@ func migrateDrafts(ctx context.Context, db *sql.DB) error {
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == workspaceSchemaCorpusMatch {
+	if version == workspaceSchemaStructuredDiscovery {
 		return nil
 	}
-	if version != workspaceSchemaV1 && version != workspaceSchemaDrafts && version != workspaceSchemaProtocols && version != workspaceSchemaAssistance && version != workspaceSchemaCorpus && version != workspaceSchemaScreening && version != workspaceSchemaDiscovery && version != workspaceSchemaHandoff && version != workspaceSchemaRecon && version != workspaceSchemaBindings && version != workspaceSchemaChases {
+	if version != workspaceSchemaV1 && version != workspaceSchemaDrafts && version != workspaceSchemaProtocols && version != workspaceSchemaAssistance && version != workspaceSchemaCorpus && version != workspaceSchemaScreening && version != workspaceSchemaDiscovery && version != workspaceSchemaHandoff && version != workspaceSchemaRecon && version != workspaceSchemaBindings && version != workspaceSchemaChases && version != workspaceSchemaCorpusMatch {
 		return ErrUnavailable
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -100,7 +101,7 @@ func migrateDrafts(ctx context.Context, db *sql.DB) error {
 	if err = tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return err
 	}
-	if version == workspaceSchemaCorpusMatch {
+	if version == workspaceSchemaStructuredDiscovery {
 		return nil
 	}
 	if version == workspaceSchemaV1 {
@@ -113,7 +114,7 @@ PRAGMA user_version=2;`)
 			return err
 		}
 		version = workspaceSchemaDrafts
-	} else if version != workspaceSchemaDrafts && version != workspaceSchemaProtocols && version != workspaceSchemaAssistance && version != workspaceSchemaCorpus && version != workspaceSchemaScreening && version != workspaceSchemaDiscovery && version != workspaceSchemaHandoff && version != workspaceSchemaRecon && version != workspaceSchemaBindings && version != workspaceSchemaChases {
+	} else if version != workspaceSchemaDrafts && version != workspaceSchemaProtocols && version != workspaceSchemaAssistance && version != workspaceSchemaCorpus && version != workspaceSchemaScreening && version != workspaceSchemaDiscovery && version != workspaceSchemaHandoff && version != workspaceSchemaRecon && version != workspaceSchemaBindings && version != workspaceSchemaChases && version != workspaceSchemaCorpusMatch {
 		return ErrUnavailable
 	}
 	if version == workspaceSchemaDrafts {
@@ -256,6 +257,22 @@ ALTER TABLE corpus_diagnostics ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE corpus_studies ADD COLUMN abstract_from TEXT NOT NULL DEFAULT '';
 ALTER TABLE corpus_snapshots ADD COLUMN matching BLOB;
 PRAGMA user_version=12;`)
+		if err != nil {
+			return err
+		}
+		version = workspaceSchemaCorpusMatch
+	}
+
+	// SQLite cannot widen the format CHECK in place. Copy every value into
+	// the widened column in this transaction before retiring the old constraint.
+	// No source row, key, original bytes or referencing table is rebuilt.
+	if version == workspaceSchemaCorpusMatch {
+		_, err = tx.ExecContext(ctx, `
+ALTER TABLE corpus_sources ADD COLUMN source_format TEXT NOT NULL DEFAULT 'ris' CHECK(source_format IN ('ris','nbib','discovery'));
+UPDATE corpus_sources SET source_format = format;
+ALTER TABLE corpus_sources DROP COLUMN format;
+ALTER TABLE corpus_sources RENAME COLUMN source_format TO format;
+PRAGMA user_version=13;`)
 		if err != nil {
 			return err
 		}

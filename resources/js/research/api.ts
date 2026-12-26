@@ -176,6 +176,7 @@ export type AssistancePromptInput = {
 };
 export type AssistancePrompt = { prompt: string; version: string };
 export type CorpusRecord = {
+    discovery?: { run_id: string; ordinal: number; record: DiscoveryRecord };
     occurrence_ref: string;
     id: string;
     source_id: string;
