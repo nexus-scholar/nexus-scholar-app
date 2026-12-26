@@ -7,7 +7,7 @@ package recon
 import (
 	"encoding/json"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 // Scope is the search metadata a pool was frozen from. It is the recon-side

@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"app/internal/citations"
-	"app/internal/discovery"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 type featureBlockingCitationProvider struct {
@@ -37,7 +37,7 @@ func waitForChaseHTTP(t *testing.T, h *researchHTTP, path string) workspace.Chas
 		if err := json.Unmarshal(body, &run); err != nil {
 			t.Fatal(err)
 		}
-		if run.Status != discovery.RunRunning {
+		if run.Status != workspace.RunRunning {
 			return run
 		}
 		if time.Now().After(deadline) {
@@ -112,7 +112,7 @@ func TestResearchChaseHTTP(t *testing.T) {
 		t.Fatalf("start chase: %d %s", status, body)
 	}
 	var started workspace.ChaseRun
-	if err := json.Unmarshal(body, &started); err != nil || started.ID == "" || started.Status != discovery.RunRunning {
+	if err := json.Unmarshal(body, &started); err != nil || started.ID == "" || started.Status != workspace.RunRunning {
 		t.Fatalf("chase was not queued: %s %v", body, err)
 	}
 	run := waitForChaseHTTP(t, h, base+"/"+started.ID)

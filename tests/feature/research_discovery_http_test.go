@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"app/internal/discovery"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func (h *researchHTTP) waitForRun(t *testing.T, path string, done func(workspace.DiscoveryRun) bool) workspace.DiscoveryRun {
@@ -178,11 +178,11 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 	if err := json.Unmarshal(body, &started); err != nil {
 		t.Fatal(err)
 	}
-	if started.Status != discovery.RunRunning || started.ID == "" {
+	if started.Status != workspace.RunRunning || started.ID == "" {
 		t.Fatalf("run was not queued: %+v", started)
 	}
 	run := h.waitForRun(t, base+"/runs/"+started.ID, func(run workspace.DiscoveryRun) bool {
-		return run.Status != discovery.RunRunning
+		return run.Status != workspace.RunRunning
 	})
 	if run.Status != discovery.RunSucceeded || run.RecordCount != 1 || len(run.Records) != 1 ||
 		run.Records[0].Provider != "openalex" || run.ScopeDigest != draft.Digest {
@@ -309,7 +309,7 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 		t.Fatalf("cancel: %d %s", status, body)
 	}
 	cancelled := h.waitForRun(t, base+"/runs/"+cancellable.ID, func(run workspace.DiscoveryRun) bool {
-		return run.Status != discovery.RunRunning
+		return run.Status != workspace.RunRunning
 	})
 	if cancelled.Status != discovery.RunCancelled {
 		t.Fatalf("cancelled run status = %q", cancelled.Status)
@@ -336,7 +336,7 @@ func TestResearchDiscoveryHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	handoff = h.waitForRun(t, base+"/runs/"+handoff.ID, func(run workspace.DiscoveryRun) bool {
-		return run.Status != discovery.RunRunning
+		return run.Status != workspace.RunRunning
 	})
 	status, body = post("/api/v1/research/workspaces/"+ws.ID+"/reviews/"+reviewID+"/corpus/discovery-runs",
 		"stage-handoff", map[string]any{"discovery_run_id": handoff.ID, "label": "Harvest"})

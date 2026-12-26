@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"strconv"
 
-	"app/internal/discovery"
 	"app/internal/localauth"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 
 	"go.laravel.com/routing"
 	"go.laravel.com/web"
@@ -81,7 +81,7 @@ func (h Handler) storeDiscoveryRun(r *web.Request) *web.Response {
 		return discoveryError(err)
 	}
 	status := http.StatusAccepted
-	if run.Replayed && run.Status != discovery.RunRunning {
+	if run.Replayed && run.Status != workspace.RunRunning {
 		status = http.StatusOK
 	}
 	resp := response(run).WithStatus(status)

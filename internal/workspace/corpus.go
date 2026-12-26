@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"app/internal/corpus"
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 var (

@@ -12,10 +12,10 @@ import (
 	"app/internal/ai"
 	"app/internal/assistance"
 	"app/internal/citations"
-	"app/internal/discovery"
 	"app/internal/inception"
 	"app/internal/localauth"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 
 	"go.laravel.com/routing"
 	"go.laravel.com/web"

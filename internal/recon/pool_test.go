@@ -3,7 +3,7 @@ package recon
 import (
 	"testing"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func testRecord(doi, title, abstract string) discovery.Record {
@@ -25,7 +25,7 @@ func TestPoolCanonicalJSONAndFingerprint(t *testing.T) {
 		[]discovery.Record{{
 			Provider: "openalex", ProviderID: "W1", Title: "Grape disease detection",
 			DOI: "10.1000/a", Year: &year, Authors: []string{"Ada Lovelace"},
-			Abstract: "We detect disease.", OpenAccess: true,
+			Abstract: "We detect disease.", OpenAccess: new(true),
 		}},
 	)
 	const wantJSON = `{"languages":["en"],"lineage_id":"lin_recon_test","records":[{"abstract":"We detect disease.","authors":["Ada Lovelace"],"doi":"10.1000/a","open_access":true,"provider":"openalex","provider_id":"W1","title":"Grape disease detection","year":2022}],"topic":"grape disease detection","year_max":2026,"year_min":2000}`

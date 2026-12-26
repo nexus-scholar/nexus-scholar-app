@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 // DistillerVersion identifies the payload schema and the pure heuristics that

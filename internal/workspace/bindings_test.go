@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"testing"
 
-	"app/internal/discovery"
 	"app/internal/recon"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func reconRichRecords(n int) []discovery.Record {

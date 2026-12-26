@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"app/internal/discovery"
 	"app/internal/recon"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 var (

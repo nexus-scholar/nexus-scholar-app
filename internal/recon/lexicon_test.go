@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func lexiconPool(records ...discovery.Record) Pool {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func distillPool(docs ...discovery.Record) Pool {

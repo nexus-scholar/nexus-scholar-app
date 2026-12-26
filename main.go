@@ -18,8 +18,8 @@ import (
 	"app/internal/desktop"
 	"app/internal/instance"
 	"app/internal/localauth"
-	"app/internal/providers"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/providers"
 )
 
 func main() {

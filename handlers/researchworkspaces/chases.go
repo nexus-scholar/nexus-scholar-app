@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"app/internal/citations"
-	"app/internal/discovery"
 	"app/internal/localauth"
 	"app/internal/workspace"
 
@@ -41,7 +40,7 @@ func (h Handler) storeChase(r *web.Request) *web.Response {
 		return chaseError(err)
 	}
 	status := http.StatusAccepted
-	if run.Replayed && run.Status != discovery.RunRunning {
+	if run.Replayed && run.Status != workspace.RunRunning {
 		status = http.StatusOK
 	}
 	resp := response(run).WithStatus(status)

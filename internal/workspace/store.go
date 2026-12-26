@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"app/internal/assistance"
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 
 	_ "modernc.org/sqlite"
 )

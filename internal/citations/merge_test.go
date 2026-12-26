@@ -3,7 +3,7 @@ package citations
 import (
 	"testing"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func TestNormalizeEndpointTrimsAndFoldsDOI(t *testing.T) {
@@ -15,6 +15,19 @@ func TestNormalizeEndpointTrimsAndFoldsDOI(t *testing.T) {
 	doiOnly := normalizeEndpoint(discovery.CitationEndpoint{Provider: "crossref", DOI: "doi:10.1/TWO"})
 	if doiOnly.ProviderID != "10.1/two" || doiOnly.DOI != "10.1/two" {
 		t.Fatalf("DOI-only endpoint = %+v, want the DOI as provider identifier", doiOnly)
+	}
+}
+
+func TestCitationCandidateKeepsBoundedIndependentMetadata(t *testing.T) {
+	record := discovery.Record{OpenAccess: new(false), Year: new(2025),
+		Metadata: map[string]map[string]string{"openalex": {"source": "Synthetic\n Journal"}},
+	}
+	candidate := cloneRecord(record)
+	*record.OpenAccess = true
+	*record.Year = 2026
+	record.Metadata["openalex"]["source"] = "changed"
+	if candidate.Metadata["openalex"]["source"] != "Synthetic Journal" || *candidate.OpenAccess || *candidate.Year != 2025 {
+		t.Fatalf("citation candidate changed after collection: %+v", candidate)
 	}
 }
 

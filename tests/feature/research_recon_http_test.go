@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"app/internal/discovery"
 	"app/internal/workspace"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 func TestResearchReconHTTP(t *testing.T) {

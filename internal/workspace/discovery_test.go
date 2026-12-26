@@ -4,13 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"app/internal/discovery"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
+	"github.com/nexus-scholar/scholar-discovery/providers"
 )
 
 func discoveryRegistry(records ...discovery.Record) *discovery.Registry {
@@ -143,6 +147,92 @@ func TestDiscoveryRunPersistsLegsRecordsAndAudit(t *testing.T) {
 	}
 }
 
+func TestScholarDiscoveryRegistryAndProtocolHarvest(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	s.SetDiscoveryProviders(providers.New(providers.Config{}))
+	descriptors, err := s.ListDiscoveryProviders(ctx, actor, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"openalex": true, "crossref": true, "semanticscholar": true, "arxiv": true, "pubmed": true, "biorxiv": true}
+	for _, provider := range descriptors {
+		if !want[provider.Key] || provider.Available {
+			t.Fatalf("unexpected offline provider: %+v", provider)
+		}
+		delete(want, provider.Key)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing providers: %v", want)
+	}
+
+	preview, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := s.ConfirmDraft(ctx, actor, w.ID, d.ID, "confirm", preview.ID, preview.Fingerprint, preview.RequiredAcknowledgments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.Path != "/works" || !strings.Contains(r.URL.Query().Get("filter"), "weed segmentation") {
+			t.Errorf("expected the approved search in the OpenAlex request, got %s", r.URL)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"meta":{"count":1},"results":[{"id":"https://openalex.org/W123","title":"Synthetic study","doi":"https://doi.org/10.1000/ABC"}]}`))
+	}))
+	defer server.Close()
+	s.SetDiscoveryProviders(providers.New(providers.Config{
+		Live: true, BaseURLs: map[string]string{"openalex": server.URL},
+	}))
+	options := DiscoveryOptions{
+		Scope: DiscoveryScope{Kind: "review", ID: receipt.ReviewID}, Purpose: discovery.PurposeHarvest,
+		Providers: []string{"openalex"},
+	}
+	plan, err := s.PlanDiscovery(ctx, actor, w.ID, options)
+	if err != nil || hits.Load() != 0 || plan.ScopeDigest != receipt.Fingerprint {
+		t.Fatalf("preview must be offline and bound to approval: %v, hits=%d", err, hits.Load())
+	}
+	run, err := s.StartDiscovery(ctx, actor, w.ID, "harvest", options)
+	if err != nil || hits.Load() != 1 || run.Status != discovery.RunSucceeded || len(run.Records) != 1 ||
+		run.Records[0].DOI != "10.1000/abc" || run.Records[0].OpenAccess != nil || run.Plan.Digest != plan.Plan.Digest {
+		t.Fatalf("unexpected stored harvest: %+v, %v", run, err)
+	}
+}
+
+func TestDiscoveryPreservesLibraryPlanAndAccessEvidence(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	s.SetDiscoveryProviders(discoveryRegistry(
+		discovery.Record{ProviderID: "A", Title: "Unknown access", Metadata: map[string]map[string]string{"openalex": {"source": "journal"}}},
+		discovery.Record{ProviderID: "B", Title: "Closed access", OpenAccess: new(false)},
+		discovery.Record{ProviderID: "C", Title: "Open access", OpenAccess: new(true)},
+	))
+	options := DiscoveryOptions{
+		Scope: DiscoveryScope{Kind: "draft", ID: d.ID}, Purpose: discovery.PurposeExploratory,
+		Providers: []string{"openalex"}, Limit: 3, PageSize: 2,
+	}
+	preview, err := s.PlanDiscovery(ctx, actor, w.ID, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := s.StartDiscovery(ctx, actor, w.ID, "access-evidence", options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.Plan.SchemaVersion != 1 || run.Plan.Digest != preview.Plan.Digest || run.Plan.ComputedDigest() != run.Plan.Digest {
+		t.Fatal("persisted plan no longer matches the versioned preview")
+	}
+	records, total, err := s.ListDiscoveryRunRecords(ctx, actor, w.ID, run.ID, 0, 3)
+	if err != nil || total != 3 || len(records) != 3 {
+		t.Fatalf("read records: total=%d, count=%d, error=%v", total, len(records), err)
+	}
+	if records[0].OpenAccess != nil || records[1].OpenAccess == nil || *records[1].OpenAccess ||
+		records[2].OpenAccess == nil || !*records[2].OpenAccess || records[0].Metadata["openalex"]["source"] != "journal" {
+		t.Fatalf("access status or provenance lost: %+v", records)
+	}
+}
+
 func TestDiscoveryRunRefusesEmptyPlanAndAllowsMixedPlan(t *testing.T) {
 	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
 	openalex := discovery.NewFake()
@@ -266,7 +356,7 @@ func TestDiscoveryRunReportsInterruptedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Status != discovery.RunInterrupted {
+	if read.Status != RunInterrupted {
 		t.Fatalf("status = %q, want interrupted", read.Status)
 	}
 }

@@ -9,13 +9,19 @@ import (
 	"strings"
 	"time"
 
-	"app/internal/discovery"
 	"app/internal/inception"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 )
 
 var (
 	ErrDiscoveryRunActive     = errors.New("a discovery run with this key is still active")
 	ErrDiscoveryRunNotRunning = errors.New("discovery run is not running")
+)
+
+// The workspace owns durable states outside the retrieval engine's terminal results.
+const (
+	RunRunning     = "running"
+	RunInterrupted = "interrupted"
 )
 
 type DiscoveryInvalid struct{ Field, Message string }
@@ -280,7 +286,7 @@ func (s *Store) StartDiscovery(ctx context.Context, actor, workspaceID, key stri
 		return DiscoveryRun{}, err
 	}
 	if !start.created {
-		if start.run.Status == discovery.RunRunning {
+		if start.run.Status == RunRunning {
 			return DiscoveryRun{}, ErrDiscoveryRunActive
 		}
 		start.run.Replayed = true
@@ -339,7 +345,7 @@ func (s *Store) CancelDiscovery(ctx context.Context, actor, workspaceID, runID s
 	if err = tx.Commit(); err != nil {
 		return DiscoveryRun{}, err
 	}
-	if run.Status != discovery.RunRunning {
+	if run.Status != RunRunning {
 		return run, ErrDiscoveryRunNotRunning
 	}
 	s.discoveryMu.RLock()
@@ -487,7 +493,7 @@ func (s *Store) beginDiscovery(ctx context.Context, actor, workspaceID, key stri
 	// write lock afterwards observes an active run rather than an interrupted one.
 	s.markDiscoveryRunActive(runID, true)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO discovery_runs(id,actor,request_key,request_hash,purpose,scope_kind,scope_id,scope_digest,plan,plan_digest,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-		runID, actor, key, requestHash, input.Purpose, input.Scope.Kind, input.Scope.ID, scope.digest, planRaw, plan.Digest, discovery.RunRunning, createdAt); err != nil {
+		runID, actor, key, requestHash, input.Purpose, input.Scope.Kind, input.Scope.ID, scope.digest, planRaw, plan.Digest, RunRunning, createdAt); err != nil {
 		if duplicate, lookupErr := s.replayedDiscoveryRun(ctx, tx, actor, key, requestHash); lookupErr == nil {
 			s.markDiscoveryRunActive(runID, false)
 			return discoveryStart{run: duplicate, created: false}, nil
@@ -501,7 +507,7 @@ func (s *Store) beginDiscovery(ctx context.Context, actor, workspaceID, key stri
 	}
 	run := DiscoveryRun{
 		ID: runID, Scope: input.Scope, ScopeDigest: scope.digest, Purpose: input.Purpose,
-		Status: discovery.RunRunning, Plan: plan, Legs: plannedLegResults(plan), Records: []discovery.Record{},
+		Status: RunRunning, Plan: plan, Legs: plannedLegResults(plan), Records: []discovery.Record{},
 		CreatedAt: createdAt,
 	}
 	return discoveryStart{run: run, scope: scope, plan: plan, created: true}, nil
@@ -565,7 +571,7 @@ func (s *Store) replayedDiscoveryRun(ctx context.Context, tx *sql.Tx, actor, key
 	if err != nil {
 		return DiscoveryRun{}, err
 	}
-	if run.Status == discovery.RunRunning {
+	if run.Status == RunRunning {
 		return DiscoveryRun{}, ErrDiscoveryRunActive
 	}
 	run.Replayed = true
@@ -650,7 +656,7 @@ func (s *Store) recordDiscoveryRun(ctx context.Context, actor, workspaceID, runI
 	}
 	dataDigest := discoveryDataDigest(result.Legs, result.Records)
 	if _, err = tx.ExecContext(ctx, `UPDATE discovery_runs SET status=?,record_count=?,duplicate_count=?,error=?,finished_at=?,data_digest=? WHERE id=? AND status=?`,
-		result.Status, len(result.Records), result.DuplicateCount, result.Error, result.FinishedAt, dataDigest, runID, discovery.RunRunning); err != nil {
+		result.Status, len(result.Records), result.DuplicateCount, result.Error, result.FinishedAt, dataDigest, runID, RunRunning); err != nil {
 		return err
 	}
 	if err = appendWorkspaceAudit(ctx, tx, workspaceID, actor, "discovery_run", runID, "discovery_run", map[string]any{
@@ -683,7 +689,7 @@ func (s *Store) markDiscoveryRunFailed(ctx context.Context, actor, workspaceID, 
 	}
 	defer db.Close()
 	_, _ = db.ExecContext(ctx, `UPDATE discovery_runs SET status=?,error=? WHERE id=? AND status=?`,
-		discovery.RunInterrupted, "the run could not be persisted: "+failure.Error(), runID, discovery.RunRunning)
+		RunInterrupted, "the run could not be persisted: "+failure.Error(), runID, RunRunning)
 }
 
 func (s *Store) ListDiscoveryRuns(ctx context.Context, actor, workspaceID, scopeID string) ([]DiscoveryRun, error) {
@@ -779,8 +785,8 @@ func (s *Store) discoveryRunView(ctx context.Context, tx *sql.Tx, runID string, 
 	if err != nil {
 		return DiscoveryRun{}, err
 	}
-	if run.Status == discovery.RunRunning && !s.discoveryRunActive(runID) {
-		run.Status = discovery.RunInterrupted
+	if run.Status == RunRunning && !s.discoveryRunActive(runID) {
+		run.Status = RunInterrupted
 	}
 	return run, nil
 }
@@ -881,7 +887,7 @@ func readDiscoveryRun(ctx context.Context, tx *sql.Tx, runID string, withRecords
 		run.Records = run.Records[:MaxDiscoveryRecordsRead]
 		run.RecordsTruncated = true
 	}
-	if !run.RecordsTruncated && run.Status != discovery.RunRunning && discoveryDataDigest(run.Legs, run.Records) != dataDigest {
+	if !run.RecordsTruncated && run.Status != RunRunning && discoveryDataDigest(run.Legs, run.Records) != dataDigest {
 		return DiscoveryRun{}, fmt.Errorf("discovery data digest mismatch: %w", ErrUnavailable)
 	}
 	return run, nil

@@ -447,6 +447,7 @@ export type DiscoveryCapabilities = {
     open_access_filter: boolean;
     cursor_paging: boolean;
     resolve_by_doi: boolean;
+    resolve_by_id: boolean;
     references?: boolean;
     citations?: boolean;
     max_page_size: number;
@@ -500,6 +501,8 @@ export type DiscoveryPlannedLeg = {
     translated: DiscoveryTranslatedQuery;
 };
 export type DiscoveryPlan = {
+    schema_version: number;
+    total_limit: number;
     purpose: string;
     query: DiscoveryQuery & { concepts: DiscoveryConcept[] };
     query_text: string;
@@ -546,7 +549,8 @@ export type DiscoveryRecord = {
     abstract?: string;
     venue?: string;
     type?: string;
-    open_access: boolean;
+    open_access: boolean | null;
+    metadata?: Record<string, Record<string, string>>;
     url?: string;
     duplicate?: boolean;
     duplicate_of?: string;

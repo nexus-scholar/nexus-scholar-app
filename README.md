@@ -22,7 +22,9 @@ AI assistance is optional. Draft with AI sends the brief and saved draft details
 
 ## Run locally
 
-Requires Go 1.27+ and Node.js 22.18+ on the 22.x line or 24.11+. Windows is the tested platform.
+Requires Go 1.27.5+ and Node.js 22.18+ on the 22.x line or 24.11+. Windows is the tested platform.
+
+Use a fresh data root for this development version. Discovery plans use the Scholar Discovery v0.1.0 format. Older search history uses different fingerprints and has no migration path in this branch.
 
 ~~~powershell
 npm.cmd ci
@@ -34,7 +36,7 @@ The launcher opens a browser session on a loopback address. Workspace data is st
 
 ## Architecture and verification
 
-Go compiles and validates protocols. SQLite stores the workspace catalog, draft revisions, approval receipts, and audit records. Laravel for Go serves the application, and React renders the Review Desk.
+Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexus-scholar/scholar-discovery) provides search planning, execution, provider adapters and identifier lookup as a pinned Go dependency. Nexus Scholar controls protocol authorization, citation chasing, persistence, audit history and corpus acceptance. Laravel for Go serves the application, and React renders the Review Desk.
 
 ~~~powershell
 go test ./...
