@@ -306,6 +306,7 @@ export type AIConnection = {
     api_key: KeyStatus;
 };
 export type AIStatus = {
+    mode: 'disabled' | 'simulated' | 'configured';
     connections: AIConnection[];
     active_id: string;
     available: boolean;

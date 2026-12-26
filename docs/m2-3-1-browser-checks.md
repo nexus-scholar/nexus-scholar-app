@@ -15,9 +15,20 @@ Playwright builds the current Go application and frontend in a temporary directo
 
 Use `npm.cmd run test:browser -- --grep "stale preview"` to isolate the two-tab journey. Failure screenshots are written under the ignored `.test-runs/playwright/` directory. Keep these local and review them before sharing.
 
+## M2.4d AI disclosure
+
+Run `npm.cmd run test:browser -- --grep NS-008` for the four disclosure journeys. The full suite includes fourteen journeys.
+
+- A fresh installation has no configured model. Check that automatic submission is disabled and Copy prompt is available.
+- Substitute an unknown mode, a simulation and a changed connection. Verify that the researcher sees the new destination before a second click can submit.
+- Simulate an unavailable settings service and a lost response. Verify that a changed brief cannot silently resend the earlier text.
+- Configure an OpenAI-compatible stub on the loopback interface in a disposable installation. Count requests and inspect the synthetic brief and saved revision sent after the explicit action. No external AI service is needed.
+
+The settings API reports the effective assistance mode separately from gateway availability. The drawer checks settings again before submitting. This check does not lock the gateway configuration during asynchronous execution. These tests do not evaluate the accuracy of model suggestions.
+
 ## M2.4c discovery and Recon
 
-Run the three discovery checks with `npm.cmd run test:browser -- --grep NS-00[47]`. The complete suite now has ten journeys.
+Run the three discovery checks with `npm.cmd run test:browser -- --grep NS-00[47]`.
 
 - NS-004 uses the offline server's own plan. The UI explains why search is disabled. An authenticated direct submission of the same options must return HTTP 422 on the providers field and leave history empty.
 - NS-007 opens Recon for an approved review with no eligible run. Find searches the approved review and cannot create draft evidence.

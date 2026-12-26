@@ -38,6 +38,7 @@ func (h Handler) registerSettings(r *routing.Router) {
 type aiSettingsStatus struct {
 	Connections []workspace.AIConnectionView `json:"connections"`
 	ActiveID    string                       `json:"active_id"`
+	Mode        string                       `json:"mode"`
 	Available   bool                         `json:"available"`
 	Reason      string                       `json:"reason"`
 	Provider    string                       `json:"provider"`
@@ -84,9 +85,17 @@ type modelDiscoveryResult struct {
 }
 
 func (h Handler) aiStatus(ctx context.Context, settings workspace.AISettingsView) aiSettingsStatus {
-	status := aiSettingsStatus{Connections: settings.Connections, ActiveID: settings.ActiveID}
+	status := aiSettingsStatus{Connections: settings.Connections, ActiveID: settings.ActiveID, Mode: "disabled"}
 	if status.Connections == nil {
 		status.Connections = []workspace.AIConnectionView{}
+	}
+	providerMode := h.Store.AssistanceMode()
+	if providerMode == "simulated" {
+		status.Mode = "simulated"
+	}
+	if providerMode != "configured" && providerMode != "simulated" {
+		status.Reason = "the AI assistance provider is disabled"
+		return status
 	}
 	if h.AI == nil {
 		status.Reason = "the AI gateway is not configured"
@@ -103,6 +112,9 @@ func (h Handler) aiStatus(ctx context.Context, settings workspace.AISettingsView
 		return status
 	}
 	status.Available = true
+	if providerMode == "configured" {
+		status.Mode = "configured"
+	}
 	status.Provider = provider.Name()
 	status.Model = provider.Model()
 	return status

@@ -293,13 +293,17 @@ export default function AIConnections({ settings, onSettings, onError, onNotice 
                     AI connection
                 </CardTitle>
                 <CardDescription>
-                    Connections stay on this device, never in workspace backups. Keys are shown only as a status, never
-                    as values.
+                    Connection settings are stored separately from workspace backups. Draft with AI sends your brief and
+                    saved draft details to the active model. Testing a connection sends a short test message.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                    {settings.ai.available ? <Badge>Connected</Badge> : <Badge variant="secondary">Not connected</Badge>}
+                    {settings.ai.available ? (
+                        <Badge>Configured</Badge>
+                    ) : (
+                        <Badge variant="secondary">Not connected</Badge>
+                    )}
                     <span className="min-w-0 break-words text-sm">
                         {settings.ai.available
                             ? `${activeName} · ${settings.ai.model}`

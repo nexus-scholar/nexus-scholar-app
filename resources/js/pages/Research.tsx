@@ -372,6 +372,7 @@ export default function Research() {
                                     >
                                         <AssistancePanel
                                             key={draft.id}
+                                            visible={aiOpen && view === 'draft'}
                                             workspace={workspace}
                                             draft={draft}
                                             brief={brief}

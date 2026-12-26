@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { expect } from 'playwright/test';
 import { test } from './fixtures.mjs';
 import { seedReview } from './review.mjs';
@@ -104,6 +106,144 @@ test('NS-001 a late response cannot replace the selected workspace’s empty dra
     await expect(selector.locator('option:checked')).toHaveText('Empty lab');
     await expect(empty).toBeVisible();
     await expect(app.getByRole('button').filter({ hasText: intent.title })).toHaveCount(0);
+});
+
+async function openAssistance(app) {
+    await app.getByLabel('New workspace name').fill('AI disclosure lab');
+    await button(app, 'Create workspace').click();
+    await button(app, 'New Systematic draft').click();
+    await button(app, 'AI').click();
+    return app.getByRole('dialog', { name: 'AI assistance' });
+}
+
+test('NS-008 disconnected assistance keeps manual choices available', async ({ app }) => {
+    const panel = await openAssistance(app);
+    await expect(panel).toContainText('AI is not connected');
+    await expect(panel).not.toContainText('A simulated (fake) provider');
+    await expect(button(panel, 'Draft with AI')).toBeDisabled();
+    await expect(button(panel, 'Copy prompt')).toBeEnabled();
+});
+
+test('NS-008 unknown and changed connections require review before sending', async ({ app }) => {
+    let status = null;
+    const sent = [];
+    await app.route('**/research/settings', async (route) => {
+        const response = await route.fetch();
+        const settings = await response.json();
+        await route.fulfill({ response, json: { ...settings, ai: { ...settings.ai, ...status } } });
+    });
+    await app.route('**/assistance-runs', async (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sent.push(route.request().postDataJSON());
+        await route.fulfill({
+            status: 422,
+            json: { detail: { code: 'TEST_STOP', message: 'Stopped at test boundary' } },
+        });
+    });
+    status = { mode: 'unknown', available: true };
+    const panel = await openAssistance(app);
+    const submit = button(panel, 'Draft with AI');
+    await expect(panel).toContainText('Could not verify');
+    await expect(submit).toBeDisabled();
+    status = { mode: 'simulated', available: false };
+    await button(panel, 'Retry connection check').click();
+    await expect(panel).toContainText('Simulation');
+    await expect(submit).toBeEnabled();
+    await panel.getByLabel('Research brief').fill('Synthetic review');
+    status = { mode: 'configured', available: true, provider: 'Test gateway', model: 'Test model' };
+    await submit.click();
+    await expect(panel).toContainText('Test gateway');
+    await expect(panel).toContainText('Test model');
+    await expect(panel).toContainText('may leave this device');
+    await expect(panel).toContainText('connection changed');
+    expect(sent).toEqual([]);
+    await submit.click();
+    await expect(panel).toContainText('Stopped at test boundary');
+    expect(sent).toEqual([{ brief: 'Synthetic review' }]);
+});
+
+test('NS-008 failed status and a changed brief cannot silently retry an old request', async ({ app }) => {
+    let unavailable = false;
+    const sent = [];
+    await app.route('**/research/settings', (route) =>
+        unavailable
+            ? route.fulfill({ status: 503, json: {} })
+            : route.fulfill({ json: { ai: { mode: 'simulated', available: false } } }),
+    );
+    await app.route('**/assistance-runs', (route) => {
+        if (route.request().method() !== 'POST') return route.continue();
+        sent.push(route.request().postDataJSON().brief);
+        return route.abort();
+    });
+    const panel = await openAssistance(app);
+    const submit = button(panel, 'Draft with AI');
+    const brief = panel.getByLabel('Research brief');
+    await expect(submit).toBeEnabled();
+    await brief.fill('Earlier brief');
+    unavailable = true;
+    await submit.click();
+    await expect(submit).toBeDisabled();
+    await expect(button(panel, 'Copy prompt')).toBeEnabled();
+    expect(sent).toEqual([]);
+    unavailable = false;
+    await button(panel, 'Retry connection check').click();
+    await submit.click();
+    await expect(panel).toContainText('retained for retry');
+    await brief.fill('Revised brief');
+    await submit.click();
+    await expect(panel).toContainText('different brief');
+    expect(sent).toEqual(['Earlier brief']);
+    await button(panel, 'Discard earlier retry').click();
+    await submit.click();
+    await expect(panel).toContainText('retained for retry');
+    expect(sent).toEqual(['Earlier brief', 'Revised brief']);
+});
+
+test('NS-008 a configured loopback model receives the brief only after submission', async ({ app }) => {
+    const prompts = [];
+    const server = createServer(async (req, res) => {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        prompts.push(JSON.parse(body).messages[0].content);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        const content = JSON.stringify({ contract_version: 1, proposals: [], clarifications: [], warnings: [] });
+        res.end(JSON.stringify({ model: 'fixture-model', choices: [{ message: { content }, finish_reason: 'stop' }] }));
+    });
+    server.listen(0, '127.0.0.1');
+    try {
+        await once(server, 'listening');
+        const saved = await app.evaluate(async (base_url) => {
+            const token = document.cookie
+                .split('; ')
+                .find((item) => item.startsWith('XSRF-TOKEN='))
+                .slice('XSRF-TOKEN='.length);
+            const response = await fetch('/api/v1/research/settings/ai/connections', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': decodeURIComponent(token) },
+                body: JSON.stringify({
+                    name: 'Local fixture',
+                    kind: 'openai_compatible',
+                    base_url,
+                    model: 'fixture-model',
+                }),
+            });
+            return response.ok;
+        }, `http://127.0.0.1:${server.address().port}/v1`);
+        expect(saved).toBe(true);
+        const panel = await openAssistance(app);
+        await expect(panel).toContainText('Local fixture');
+        await expect(panel).toContainText('fixture-model');
+        await expect(panel).toContainText('may leave this device');
+        await panel.getByLabel('Research brief').fill('Synthetic review on restoration');
+        expect(prompts).toEqual([]);
+        await button(panel, 'Draft with AI').click();
+        await expect.poll(() => prompts.length).toBe(1);
+        expect(prompts[0]).toContain('Synthetic review on restoration');
+        expect(prompts[0]).toContain('Current saved draft (revision 1)');
+    } finally {
+        server.close();
+        server.closeAllConnections();
+    }
 });
 
 async function openReview(page, ids, view) {

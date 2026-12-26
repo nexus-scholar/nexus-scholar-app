@@ -221,7 +221,9 @@ test('NS-008: assistance must not promise that the gateway uses a fake provider'
             onFreshDraft={vi.fn()}
         />,
     );
-    expect(page.includes('Draft with AI')).toBe(true);
+    expect(buttonEnabled(page, 'Draft with AI')).toBe(false);
+    expect(buttonEnabled(page, 'Copy prompt')).toBe(true);
+    expect(page).toContain('Checking AI connection');
     expect(page.includes('A simulated (fake) provider')).toBe(false);
 });
 

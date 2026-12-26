@@ -86,6 +86,7 @@ type Store interface {
 	DeleteAIConnection(context.Context, string, string) (workspace.SettingsView, error)
 	ActivateAIConnection(context.Context, string, string) (workspace.SettingsView, error)
 	ResolveAIConnection(context.Context, string) (ai.Connection, string, error)
+	AssistanceMode() string
 }
 
 var _ Store = (*workspace.Store)(nil)
