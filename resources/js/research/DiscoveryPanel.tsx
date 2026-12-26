@@ -14,14 +14,7 @@ import {
     FieldSet,
 } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import {
-    Select,
-    SelectContent,
-    SelectGroup,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-} from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
@@ -29,7 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Textarea } from '@/components/ui/textarea';
 
 import type { DiscoveryConcept, DiscoveryProvider, DiscoveryQuery, View } from './api';
-import { isTerminal, uniqueRecordCount, useDiscovery } from './useDiscovery';
+import { hasRunnableProvider, isTerminal, uniqueRecordCount, useDiscovery } from './useDiscovery';
 
 type Discovery = ReturnType<typeof useDiscovery>;
 
@@ -90,8 +83,8 @@ export default function DiscoveryPanel({ workspace, reviewId, title, fingerprint
                     </CardTitle>
                     <CardDescription>
                         {title}
-                        {fingerprint ? ` · protocol ${shortDigest(fingerprint)}` : ''} · results are provisional
-                        until the corpus accepts them.
+                        {fingerprint ? ` · protocol ${shortDigest(fingerprint)}` : ''} · results are provisional until
+                        the corpus accepts them.
                     </CardDescription>
                 </CardHeader>
                 {d.run && (
@@ -117,11 +110,7 @@ export default function DiscoveryPanel({ workspace, reviewId, title, fingerprint
                 </Alert>
             )}
 
-            {d.run ? (
-                <RunCard d={d} disabled={disabled} onView={onView} />
-            ) : (
-                <SetupCard d={d} disabled={disabled} />
-            )}
+            {d.run ? <RunCard d={d} disabled={disabled} onView={onView} /> : <SetupCard d={d} disabled={disabled} />}
 
             <HistoryCard d={d} disabled={disabled} />
         </div>
@@ -136,7 +125,9 @@ function SetupCard({ d, disabled }: { d: Discovery; disabled: boolean }) {
                 <CardTitle role="heading" aria-level={3}>
                     Search setup
                 </CardTitle>
-                <CardDescription>Choose providers, review the query and preview the plan before running.</CardDescription>
+                <CardDescription>
+                    Choose providers, review the query and preview the plan before running.
+                </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-5">
                 <FieldSet id="discovery-providers">
@@ -389,6 +380,7 @@ function QuerySummary({ query }: { query: DiscoveryQuery }) {
 function PlanPreview({ d, disabled }: { d: Discovery; disabled: boolean }) {
     const plan = d.plan;
     if (!plan) return null;
+    const runnable = hasRunnableProvider(plan);
     return (
         <div className="flex flex-col gap-3 rounded-lg border border-border p-3">
             <div className="flex flex-wrap items-center gap-2">
@@ -441,11 +433,21 @@ function PlanPreview({ d, disabled }: { d: Discovery; disabled: boolean }) {
                 </TableBody>
             </Table>
             <span className="font-mono text-xs text-muted-foreground">plan {plan.plan.digest}</span>
+            {!runnable && (
+                <Alert>
+                    <AlertTitle>No provider can run this search</AlertTitle>
+                    <AlertDescription>
+                        {d.live
+                            ? 'Check the reasons above, choose an available provider and preview the plan again.'
+                            : 'Live access is off. You can import saved references in Corpus or preview again when live access is available.'}
+                    </AlertDescription>
+                </Alert>
+            )}
             <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => d.editQuery(plan.plan.query)}>
                     Back to query
                 </Button>
-                <Button size="sm" disabled={disabled || d.busy === 'run'} onClick={() => void d.runSearch()}>
+                <Button size="sm" disabled={disabled || !!d.busy || !runnable} onClick={() => void d.runSearch()}>
                     {d.busy === 'run' && <Spinner />}
                     Run search
                 </Button>
@@ -556,7 +558,13 @@ function RunCard({ d, disabled, onView }: { d: Discovery; disabled: boolean; onV
                     <h4 className="font-semibold">Records</h4>
                     {!d.records ? (
                         <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                            {running ? 'Records load when the run finishes.' : <><Spinner /> Loading records…</>}
+                            {running ? (
+                                'Records load when the run finishes.'
+                            ) : (
+                                <>
+                                    <Spinner /> Loading records…
+                                </>
+                            )}
                         </p>
                     ) : d.records.items.length === 0 ? (
                         <Empty>
@@ -639,12 +647,7 @@ function RunCard({ d, disabled, onView }: { d: Discovery; disabled: boolean; onV
                             </Field>
                             <div className="flex flex-wrap items-center gap-2">
                                 <Button
-                                    disabled={
-                                        disabled ||
-                                        handoffBlocked ||
-                                        !d.label.trim() ||
-                                        d.busy === 'handoff'
-                                    }
+                                    disabled={disabled || handoffBlocked || !d.label.trim() || d.busy === 'handoff'}
                                     onClick={() => void d.handOff()}
                                 >
                                     {d.busy === 'handoff' && <Spinner />}

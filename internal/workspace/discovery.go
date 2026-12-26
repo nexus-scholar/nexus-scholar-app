@@ -463,6 +463,17 @@ func (s *Store) beginDiscovery(ctx context.Context, actor, workspaceID, key stri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return zero, err
 	}
+	// Provider availability can change after a run. Allow replays before checking a new run.
+	runnable := false
+	for _, leg := range plan.Legs {
+		if !leg.Skipped {
+			runnable = true
+			break
+		}
+	}
+	if !runnable {
+		return zero, discoveryInvalid("providers", "no selected provider can run this search")
+	}
 	runID, err := newID("DRN-")
 	if err != nil {
 		return zero, err

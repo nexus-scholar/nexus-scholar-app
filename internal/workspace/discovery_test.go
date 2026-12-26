@@ -143,6 +143,47 @@ func TestDiscoveryRunPersistsLegsRecordsAndAudit(t *testing.T) {
 	}
 }
 
+func TestDiscoveryRunRefusesEmptyPlanAndAllowsMixedPlan(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	openalex := discovery.NewFake()
+	openalex.Key = "openalex"
+	openalex.Label = "OpenAlex"
+	openalex.Available = false
+	openalex.Disabled = "credentials unavailable"
+	crossref := discovery.NewFake(discovery.Record{ProviderID: "C1", Title: "Runnable result"})
+	crossref.Key = "crossref"
+	crossref.Label = "Crossref"
+	s.SetDiscoveryProviders(discovery.NewRegistry(openalex, crossref))
+	options := DiscoveryOptions{
+		Scope: DiscoveryScope{Kind: "draft", ID: d.ID}, Purpose: discovery.PurposeExploratory,
+		Providers: []string{"openalex"},
+	}
+
+	_, err := s.StartDiscovery(ctx, actor, w.ID, "empty-plan", options)
+	var invalid *DiscoveryInvalid
+	if !errors.As(err, &invalid) || invalid.Field != "providers" {
+		t.Fatalf("empty plan should be rejected at the server boundary, got %v", err)
+	}
+	runs, err := s.ListDiscoveryRuns(ctx, actor, w.ID, d.ID)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("empty plan persisted a run: %+v, %v", runs, err)
+	}
+
+	options.Providers = []string{"openalex", "crossref"}
+	run, err := s.StartDiscovery(ctx, actor, w.ID, "mixed-plan", options)
+	if err != nil {
+		t.Fatalf("mixed plan should retain its runnable leg: %v", err)
+	}
+	if run.Status != discovery.RunPartial || len(run.Legs) != 2 || run.Legs[0].Status != discovery.LegSkipped || run.Legs[1].Status != discovery.LegComplete {
+		t.Fatalf("unexpected mixed-plan result: %+v", run)
+	}
+	crossref.Available = false
+	replay, err := s.StartDiscovery(ctx, actor, w.ID, "mixed-plan", options)
+	if err != nil || replay.ID != run.ID || !replay.Replayed {
+		t.Fatalf("provider outage prevented replay of a saved run: %+v, %v", replay, err)
+	}
+}
+
 func TestDiscoveryRunBindsIdempotencyToScopeDigest(t *testing.T) {
 	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
 	s.SetDiscoveryProviders(discoveryRegistry())

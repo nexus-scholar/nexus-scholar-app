@@ -173,6 +173,7 @@ test.each([false, true])('NS-004: Run search eligibility with a runnable provide
     );
     expect(page.includes('Plan preview')).toBe(true);
     expect(buttonEnabled(page, 'Run search')).toBe(runnable);
+    expect(page.includes('No provider can run this search')).toBe(!runnable);
 });
 
 test('NS-007: Recon should not direct a confirmed draft to a draft-only search', () => {

@@ -113,6 +113,38 @@ async function openReview(page, ids, view) {
     await expect(button(page, view)).toHaveAttribute('aria-current', 'page');
 }
 
+test('NS-004 offline plans explain why search is blocked and leave history empty', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Find');
+    const runs = `/api/v1/research/workspaces/${ids.workspaceId}/discovery/runs`;
+    const submissions = [];
+    app.on('request', (request) => {
+        if (request.method() === 'POST' && new URL(request.url()).pathname === runs) submissions.push(request.url());
+    });
+    const preview = app.waitForRequest('**/discovery/plans');
+    await button(app, 'Preview plan').click();
+    await expect(app.getByText('skipped', { exact: true }).first()).toBeVisible();
+    await expect(button(app, 'Run search')).toBeDisabled();
+    await expect(app.getByText(/No provider can run this search/)).toBeVisible();
+    expect(submissions).toEqual([]);
+    // Submit the same plan directly to verify the server also rejects it.
+    const request = await preview;
+    const rejected = await app.request.post(new URL(runs, app.url()).href, {
+        headers: {
+            Origin: new URL(app.url()).origin,
+            'X-XSRF-TOKEN': await request.headerValue('x-xsrf-token'),
+            'Idempotency-Key': 'offline-run',
+        },
+        data: request.postDataJSON(),
+    });
+    expect(rejected.status()).toBe(422);
+    expect((await rejected.json()).detail).toMatchObject({ code: 'INVALID_DISCOVERY', field: 'providers' });
+    const history = await app.request.get(new URL(`${runs}?scope_id=${ids.reviewId}`, app.url()).href);
+    expect(history.ok()).toBe(true);
+    expect((await history.json()).items).toEqual([]);
+});
+
 async function stage(page, first, last) {
     if (first > 1) await button(page, 'Add source').click();
     let data = '';
