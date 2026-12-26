@@ -465,3 +465,39 @@ test('NS-009 adjudication resolves the disagreement and sealing ends pending wor
     await expect(decisions.locator('button:enabled').filter({ hasText: /Include|Maybe|Exclude/ })).toHaveCount(0);
     await expect(button(app, 'Collect screening')).toHaveCount(0);
 });
+test('possible duplicates stay separate before acceptance', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data = 'TY  - JOUR\nTI  - Candidate study\nAU  - Example, R.\nPY  - 2024\nER  -\n'.repeat(2) + 'TY  - JOUR\nTI  - Separate study\nAU  - Example, R.\nPY  - 2024\nER  -\n';
+    await app.getByLabel('Source label').fill('Candidates');
+    await app.locator('#corpus-source-file').setInputFiles({name:'candidates.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
+    await button(app,'Stage source').click();
+    await expect(app.getByText('Possible duplicates (1)')).toBeVisible();
+    await app.getByText('Possible pair 1').click();
+    await expect(app.getByText('Match evidence')).toBeVisible();
+    await expect(app.getByText('These records remain separate studies for screening. Review the evidence before accepting.')).toBeVisible();
+});
+test('candidate conflicts and truncation are disclosed', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await app.route('**/corpus/preview', async route => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({response});
+        const preview = await response.json();
+        if (preview.candidates.length) {
+            preview.candidates[0].conflicts = ['conflicting_doi'];
+            preview.candidates_truncated = true;
+            preview.max_candidates = 1;
+        }
+        await route.fulfill({response, json:preview});
+    });
+    const data = 'TY  - JOUR\nTI  - Candidate study\nAU  - Example, R.\nPY  - 2024\nER  -\n'.repeat(2);
+    await app.getByLabel('Source label').fill('Candidates');
+    await app.locator('#corpus-source-file').setInputFiles({name:'candidates.ris',mimeType:'text/plain',buffer:Buffer.from(data)});
+    await button(app,'Stage source').click();
+    await expect(app.getByRole('alert').filter({hasText:'candidate list is incomplete'})).toBeVisible();
+    await app.getByText('Possible pair 1').click();
+    await expect(app.getByText('Conflicts: conflicting doi')).toBeVisible();
+});

@@ -242,6 +242,7 @@ export default function CorpusPanel({
     const recordCount = snapshot?.record_count ?? preview?.record_count ?? 0;
     const studyCount = snapshot?.study_count ?? preview?.study_count ?? 0;
     const duplicateCount = Math.max(0, recordCount - studyCount);
+    const matching = snapshot ?? preview;
 
     const sourceLabels = useMemo(() => new Map(sources.map((source) => [source.id, source.label])), [sources]);
 
@@ -329,13 +330,14 @@ export default function CorpusPanel({
                             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                                 <Counter label="Sources" value={sources.length} />
                                 <Counter label="Records" value={recordCount} />
-                                <Counter label="Unique studies" value={studyCount} />
-                                <Counter label="Duplicates (derived)" value={duplicateCount} />
+                                <Counter label="Studies" value={studyCount} />
+                                <Counter label="Records grouped automatically" value={duplicateCount} />
                             </div>
                         )}
 
                         {sources.length > 0 && <SourcesCard sources={sources} accepted={accepted} />}
 
+                        {matching && <CandidateReview matching={matching} studies={studies} />}
                         {studies.length > 0 ? (
                             <>
                                 <StudiesSection
@@ -395,7 +397,7 @@ export default function CorpusPanel({
                                             </EmptyTitle>
                                             <EmptyDescription>
                                                 Stage a RIS or NBIB export. Original files are kept unchanged,
-                                                duplicates are merged into studies, and nothing enters screening until
+                                                matching records may be grouped into studies, and nothing enters screening until
                                                 you accept the corpus.
                                             </EmptyDescription>
                                         </EmptyHeader>
@@ -465,7 +467,7 @@ function SourcesCard({ sources, accepted }: { sources: CorpusSource[]; accepted:
                     Original files are stored unchanged.
                     {accepted
                         ? ' The corpus is accepted; sources are frozen.'
-                        : ' Records from every source are merged into studies below.'}
+                        : ' Records are grouped when supported by matching evidence.'}
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-2">
@@ -627,7 +629,7 @@ function StudiesSection({
                     {mergedStudies > 0 && <Badge variant="secondary">{count(mergedStudies)} merged</Badge>}
                 </CardTitle>
                 <CardDescription>
-                    One row per unique study. Expand a merged row to see each underlying record and its identifiers.
+                    One row per study. Expand a merged row to see each underlying record and its identifiers.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -1000,4 +1002,26 @@ function Truncated({
             <TooltipContent className={tooltipClassName}>{text}</TooltipContent>
         </Tooltip>
     );
+}
+
+function CandidateReview({ matching, studies }: { matching: CorpusPreview | CorpusSnapshot; studies: CorpusStudy[] }) {
+ const [page, setPage] = useState(0);
+ const candidates = matching.candidates ?? [];
+ const records = useMemo(() => new Map(studies.flatMap(study => study.records.map(record => [record.occurrence_ref, record] as const))), [studies]);
+ const pages = Math.max(1, Math.ceil(candidates.length / 20));
+ const current = Math.min(page, pages - 1);
+ return <Card><CardHeader><CardTitle>Possible duplicates ({candidates.length})</CardTitle><CardDescription>These records remain separate studies for screening. Review the evidence before accepting.</CardDescription></CardHeader><CardContent>
+ {matching.candidates_truncated && <p role="alert">The candidate list is incomplete. The limit of {matching.max_candidates} suggestions was reached.</p>}
+ {candidates.length === 0 && <p>No possible duplicate pairs were reported in the available suggestions.</p>}
+ {candidates.slice(current * 20, current * 20 + 20).map((candidate, index) => <details key={candidate.left + "/" + candidate.right} className="my-2 rounded border p-3">
+ <summary className="cursor-pointer">Possible pair {current * 20 + index + 1}</summary>
+ <div className="grid gap-3 md:grid-cols-2">{[candidate.left, candidate.right].map(ref => {
+ const record = records.get(ref);
+ return <div key={ref} className="min-w-0 break-words"><p className="font-semibold">{record?.title || "Untitled record"}</p><p>{record?.authors?.join(", ") || "Authors unavailable"} · {record?.year ?? "Year unavailable"}</p><p>DOI: {record?.doi_original || "Unavailable"}</p><p>{record?.abstract || "Abstract unavailable"}</p><p className="text-xs">{ref}</p></div>;
+ })}</div>
+ <p>Match evidence</p><ul>{candidate.evidence.map((e, i) => <li key={i}>{e.rule.replaceAll("_", " ")} {e.identifier} {e.title} {e.first_author} · year difference {e.year_delta}</li>)}</ul>
+ {candidate.conflicts.length > 0 && <p>Conflicts: {candidate.conflicts.map(c => c.replaceAll("_", " ")).join(", ")}</p>}
+ </details>)}
+ {pages > 1 && <div className="flex gap-3"><button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>Previous pairs</button><span>Page {current + 1} of {pages}</span><button type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>Next pairs</button></div>}
+ </CardContent></Card>;
 }
