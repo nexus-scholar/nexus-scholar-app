@@ -84,6 +84,29 @@ func TestDuplicateReviewPublicImports(t *testing.T) {
 		}
 		t.Logf("%s=%d counts=%v reasons=%v", kind, len(items), counts, reasons)
 	}
+	missingVenue, missingType, missingAuthors, missingYear, harmless, blocking := 0, 0, 0, 0, 0, 0
+	for _, e := range result.DuplicateReview.Occurrences {
+		if _, ok := duplicateVenue(e.Record.Fields); !ok {
+			missingVenue++
+		}
+		if _, ok := duplicatePublicationType(e.Record.PublicationTypes); !ok {
+			missingType++
+		}
+		if len(e.Record.Authors) == 0 {
+			missingAuthors++
+		}
+		if e.Record.Year == nil {
+			missingYear++
+		}
+		for _, d := range e.Diagnostics {
+			if duplicateDiagnosticBlocks(d) {
+				blocking++
+			} else {
+				harmless++
+			}
+		}
+	}
+	t.Logf("occurrences=%d missing_or_conflicting_venue=%d missing_or_conflicting_type=%d missing_authors=%d missing_year=%d record_diagnostics_harmless=%d record_diagnostics_blocking=%d", len(result.DuplicateReview.Occurrences), missingVenue, missingType, missingAuthors, missingYear, harmless, blocking)
 	evidence := map[string]DuplicateOccurrenceEvidence{}
 	for _, v := range result.DuplicateReview.Occurrences {
 		evidence[v.Ref] = v

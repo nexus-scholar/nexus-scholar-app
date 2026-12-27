@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"sort"
+	"strings"
 
 	"github.com/nexus-scholar/scholar-corpus/corpus"
 )
@@ -39,9 +40,27 @@ type DuplicateOccurrenceEvidence struct {
 }
 
 type DuplicateReviewGroup struct {
-	Members     []string             `json:"members"`
-	Disposition DuplicateDisposition `json:"disposition"`
-	Reason      string               `json:"reason"`
+	AuthorConflicts     []DuplicateAuthorEvidence     `json:"author_conflicts,omitempty"`
+	ConnectedComponent  *int                          `json:"connected_component,omitempty"`
+	Members             []string                      `json:"members"`
+	Disposition         DuplicateDisposition          `json:"disposition"`
+	Reason              string                        `json:"reason"`
+	Notes               []string                      `json:"notes"`
+	Reasons             []string                      `json:"reasons"`
+	IdentifierConflicts []DuplicateIdentifierConflict `json:"identifier_conflicts"`
+}
+type DuplicateAuthorEvidence struct {
+	Ref     string   `json:"ref"`
+	Authors []string `json:"authors"`
+}
+
+type DuplicateIdentifierValue struct {
+	Ref   string `json:"ref"`
+	Value string `json:"value"`
+}
+type DuplicateIdentifierConflict struct {
+	Kind   string                     `json:"kind"`
+	Values []DuplicateIdentifierValue `json:"values"`
 }
 
 func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corpusRecordRow, preview CorpusPreview) (*DuplicateReviewPreview, error) {
@@ -149,20 +168,50 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			return nil, ErrUnavailable
 		}
 	}
+	sourceReasons := map[string][]string{}
+	for _, source := range result.SourceDiagnostics {
+		for _, diagnostic := range source.Diagnostics {
+			if duplicateDiagnosticBlocks(diagnostic) {
+				reason := "source diagnostic " + diagnostic.Code + " requires individual review"
+				if !containsDuplicateReason(sourceReasons[source.SourceID], reason) {
+					sourceReasons[source.SourceID] = append(sourceReasons[source.SourceID], reason)
+				}
+			}
+		}
+	}
 	classify := func(refs []string, incomplete bool) DuplicateReviewGroup {
 		members := append([]string(nil), refs...)
 		sort.Strings(members)
 		records := make([]corpus.Record, 0, len(members))
+		reasons := []string{}
+		notes := []string{}
+		seenSources := map[string]bool{}
 		for _, ref := range members {
 			e, ok := byRef[ref]
 			if !ok {
-				return DuplicateReviewGroup{members, DuplicateIndividualReview, "missing source evidence"}
+				reasons = append(reasons, "missing source evidence")
+				continue
 			}
-			if diagnostics := parsed[e.SourceID].diagnostics[0]; len(diagnostics) > 0 {
-				return DuplicateReviewGroup{members, DuplicateIndividualReview, "source diagnostic " + diagnostics[0].Code + " requires individual review"}
+			if !seenSources[e.SourceID] {
+				for _, reason := range sourceReasons[e.SourceID] {
+					if !containsDuplicateReason(reasons, reason) {
+						reasons = append(reasons, reason)
+					}
+				}
+				seenSources[e.SourceID] = true
 			}
-			if len(e.Diagnostics) > 0 {
-				return DuplicateReviewGroup{members, DuplicateIndividualReview, "source diagnostic " + e.Diagnostics[0].Code + " requires individual review"}
+			for _, diagnostic := range e.Diagnostics {
+				if !duplicateDiagnosticBlocks(diagnostic) {
+					note := "diagnostic " + diagnostic.Code + " retained as non-blocking abstract evidence"
+					if !containsDuplicateReason(notes, note) {
+						notes = append(notes, note)
+					}
+				} else {
+					reason := "source diagnostic " + diagnostic.Code + " requires individual review"
+					if !containsDuplicateReason(reasons, reason) {
+						reasons = append(reasons, reason)
+					}
+				}
 			}
 			record := e.Record
 			if e.Discovery != nil && e.Discovery.Record.Venue != "" {
@@ -170,11 +219,29 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			}
 			records = append(records, record)
 		}
+		conflicts := duplicateIdentifierConflicts(members, byRef)
+		for _, conflict := range conflicts {
+			reasons = append(reasons, "conflicting "+conflict.Kind+" identifiers")
+		}
 		if incomplete {
-			return DuplicateReviewGroup{members, DuplicateIndividualReview, "candidate list truncated; connected evidence is incomplete"}
+			reasons = append(reasons, "candidate list truncated; connected evidence is incomplete")
 		}
 		a := classifyDuplicateGroup(records)
-		return DuplicateReviewGroup{members, a.Disposition, a.Reason}
+		authorConflicts := []DuplicateAuthorEvidence{}
+		if a.Reason == "different author lists" || a.Reason == "first authors differ across records" {
+			for _, ref := range members {
+				if e, ok := byRef[ref]; ok {
+					authorConflicts = append(authorConflicts, DuplicateAuthorEvidence{Ref: ref, Authors: e.Record.Authors})
+				}
+			}
+		}
+		if a.Disposition == DuplicateIndividualReview && !containsDuplicateReason(reasons, a.Reason) {
+			reasons = append(reasons, a.Reason)
+		}
+		if len(reasons) > 0 {
+			return DuplicateReviewGroup{Members: members, Disposition: DuplicateIndividualReview, Reason: reasons[0], Reasons: reasons, Notes: notes, IdentifierConflicts: conflicts, AuthorConflicts: authorConflicts}
+		}
+		return DuplicateReviewGroup{Members: members, Disposition: a.Disposition, Reason: a.Reason, Reasons: []string{a.Reason}, Notes: notes, IdentifierConflicts: conflicts}
 	}
 	// Existing Corpus groups are proposals, even when based on a shared DOI.
 	// Only non-singleton groups represent proposed automatic membership.
@@ -240,27 +307,90 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 	for _, k := range keys {
 		entry := classify(components[k], preview.CandidatesTruncated)
 		if componentConflict[k] {
-			entry.Disposition = DuplicateIndividualReview
-			entry.Reason = "candidate identifier conflicts require individual review"
+			blockDuplicateGroup(&entry, "candidate identifier conflicts require individual review")
 		}
 		result.CandidateComponents = append(result.CandidateComponents, entry)
 	}
 	// A conflict or uncertainty in a connected candidate component also
 	// prevents automatic eligibility for a proposed group inside it.
-	componentByRef := map[string]DuplicateReviewGroup{}
-	for _, component := range result.CandidateComponents {
+	componentByRef := map[string]int{}
+	for i, component := range result.CandidateComponents {
 		for _, ref := range component.Members {
-			componentByRef[ref] = component
+			componentByRef[ref] = i
 		}
 	}
 	for i, group := range result.Groups {
 		for _, ref := range group.Members {
-			if component, ok := componentByRef[ref]; ok && component.Disposition == DuplicateIndividualReview {
-				result.Groups[i].Disposition = DuplicateIndividualReview
-				result.Groups[i].Reason = "connected candidate set requires individual review: " + component.Reason
+			if index, ok := componentByRef[ref]; ok && result.CandidateComponents[index].Disposition == DuplicateIndividualReview {
+				component := result.CandidateComponents[index]
+				result.Groups[i].ConnectedComponent = new(int)
+				*result.Groups[i].ConnectedComponent = index
+				blockDuplicateGroup(&result.Groups[i], "connected candidate set requires individual review: "+component.Reason)
 				break
 			}
 		}
 	}
 	return result, nil
+}
+
+// Remove eligibility claims when a later check blocks an assessment.
+func blockDuplicateGroup(group *DuplicateReviewGroup, reason string) {
+	previous := group.Reasons
+	if group.Disposition != DuplicateIndividualReview {
+		previous = nil
+	}
+	group.Disposition = DuplicateIndividualReview
+	group.Reason = reason
+	group.Reasons = []string{reason}
+	for _, other := range previous {
+		if !containsDuplicateReason(group.Reasons, other) {
+			group.Reasons = append(group.Reasons, other)
+		}
+	}
+}
+
+func containsDuplicateReason(reasons []string, value string) bool {
+	for _, item := range reasons {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+func duplicateIdentifierConflicts(refs []string, evidence map[string]DuplicateOccurrenceEvidence) []DuplicateIdentifierConflict {
+	byKind := map[string][]DuplicateIdentifierValue{}
+	canonical := map[string]map[string]bool{}
+	for _, ref := range refs {
+		for _, id := range evidence[ref].Record.Identifiers {
+			value := strings.TrimSpace(id.Value)
+			normalized := strings.ToLower(value)
+			switch id.Kind {
+			case corpus.IdentifierDOI:
+				normalized = corpus.NormalizeDOI(value)
+			case corpus.IdentifierPMID:
+				if strings.Trim(value, "0123456789") != "" {
+					normalized = ""
+				} else {
+					normalized = strings.TrimLeft(value, "0")
+				}
+			case corpus.IdentifierPII:
+			default:
+				continue
+			}
+			byKind[id.Kind] = append(byKind[id.Kind], DuplicateIdentifierValue{Ref: ref, Value: id.Value})
+			if canonical[id.Kind] == nil {
+				canonical[id.Kind] = map[string]bool{}
+			}
+			canonical[id.Kind][normalized] = true
+		}
+	}
+	conflicts := []DuplicateIdentifierConflict{}
+	for _, kind := range []string{corpus.IdentifierDOI, corpus.IdentifierPMID, corpus.IdentifierPII} {
+		values := canonical[kind]
+		if len(values) > 1 || values[""] {
+			conflicts = append(conflicts, DuplicateIdentifierConflict{Kind: kind, Values: byKind[kind]})
+		}
+	}
+	return conflicts
 }

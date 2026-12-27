@@ -574,3 +574,99 @@ test('source diagnostics remain visible in duplicate assessment', async ({ app }
     await app.getByText(/Proposed group 1 · individual review/).click();
     await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
 });
+test('advisory review retains source warnings and identifier conflicts together', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (doi) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'conflicts.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('ER  -\n' + record('10.1000/a') + record('10.1000/b')),
+    });
+    await button(app, 'Stage source').click();
+    await app.getByText(/Connected possible duplicates 1 · individual review/).click();
+    await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
+    await expect(app.getByText('conflicting doi identifiers', { exact: true })).toBeVisible();
+    await expect(app.getByText('Synthetic · record 1: 10.1000/a')).toBeVisible();
+    await expect(app.getByText('Synthetic · record 2: 10.1000/b')).toBeVisible();
+});
+test('connected conflict replaces eligibility and links to its provenance', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (doi) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+    await app.getByLabel('Source label').fill('Bridge');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'bridge.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(record('10.1000/a') + record('10.1000/a') + record('') + record('10.1000/b')),
+    });
+    await button(app, 'Stage source').click();
+    const group = app.locator('details').filter({ hasText: 'Proposed group 1 · individual review' });
+    await group.locator('summary').click();
+    await expect(group.locator('li').first()).toContainText('connected candidate set requires individual review');
+    await expect(group).not.toContainText('identical validated DOI');
+    await group.getByRole('button', { name: 'View connected possible duplicates 1' }).click();
+    const component = app.locator('#duplicate-component-0');
+    await expect(component).toHaveAttribute('open', '');
+    await expect(component).toContainText('candidate identifier conflicts require individual review');
+    await expect(component).not.toContainText('require researcher approval');
+    await expect(component).toContainText('Bridge · record 1: 10.1000/a');
+    await expect(component).toContainText('Bridge · record 4: 10.1000/b');
+});
+test('connected evidence opens on another assessment page', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await app.route('**/corpus/preview', async (route) => {
+        const response = await route.fetch();
+        if (!response.ok()) return route.fulfill({ response });
+        const preview = await response.json();
+        if (preview.duplicate_review?.groups.length) {
+            const template = preview.duplicate_review.groups[0];
+            for (let i = 0; i < 20; i++) {
+                preview.duplicate_review.groups.push({ ...template, members: ['synthetic-page-' + i] });
+            }
+        }
+        await route.fulfill({ response, json: preview });
+    });
+    const record = (doi) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+    await app.getByLabel('Source label').fill('Bridge');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'bridge.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(record('10.1000/a') + record('10.1000/a') + record('') + record('10.1000/b')),
+    });
+    await button(app, 'Stage source').click();
+    const group = app.locator('details').filter({ hasText: 'Proposed group 1 · individual review' });
+    await group.locator('summary').click();
+    await group.getByRole('button', { name: 'View connected possible duplicates 1' }).click();
+    const component = app.locator('#duplicate-component-0');
+    await expect(component).toHaveAttribute('open', '');
+    await expect(component).toContainText('Bridge · record 4: 10.1000/b');
+});
+test('conflicting expanded names are shown with source positions', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (name) =>
+        'PMID- 123\nTI  - Study\nFAU - Lee, ' + name + '\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n';
+    await app.getByLabel('Source label').fill('Names');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'authors.nbib',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(record('Jane') + record('John')),
+    });
+    await button(app, 'Stage source').click();
+    const group = app.locator('details').filter({ hasText: 'Proposed group 1 · individual review' });
+    await group.locator('summary').click();
+    await expect(group).toContainText('different author lists');
+    await expect(group).toContainText('Names · record 1: Lee, Jane');
+    await expect(group).toContainText('Names · record 2: Lee, John');
+    await expect(group).not.toContainText('compatible initials; identity remains ambiguous');
+});

@@ -21,3 +21,28 @@ go test ./internal/workspace -run '^TestDuplicateReviewPublicImports$' -count=1 
 ```
 
 The test reads only the named files and checks their SHA-256 values before use. No public export is included in this repository. A synthetic loopback Discovery test separately checks reconstruction of run ID, ordinal, venue and native type. The three public files are not representative of all research imports or Discovery providers.
+
+## M3.6-A comparison
+
+The baseline was rerun from application commit `0a1fa3e677e7522028bd2514dc381deb3af88cde` using the same three SHA-256-verified inputs and one synthetic review. The updated advisory rule is `nexus-duplicate-policy-v2`. The underlying Corpus parser, grouping and source inputs were unchanged.
+
+| Measure | Baseline v1 | Advisory v2 |
+|---|---:|---:|
+| Source occurrences | 440 | 440 |
+| Proposed studies | 359 | 359 |
+| Non-singleton groups | 81 | 81 |
+| Candidate pairs | 0 | 0 |
+| Individual-review groups | 81 | 81 |
+| Automatic-eligible groups | 0 | 0 |
+| Bulk-review-eligible groups | 0 | 0 |
+| Primary reason, literal source author lists differ | 80 | 53 |
+| Primary reason, author lists differ across records | 0 | 26 |
+| Primary reason, compatible initials but ambiguous identity | 0 | 0 |
+| Primary reason, conflicting PII | 0 | 2 |
+| Primary reason, RIS abstract continuation diagnostic | 1 | 0 |
+
+Primary reasons are mutually exclusive reporting categories. V2 also reports all conflicting supported identifiers across the connected group, even when a separate reason already requires individual review. The two groups with differing PII remain unadjudicated. The previous rule returned earlier on author or diagnostic evidence, so this difference does not establish newly occurring source conflicts.
+
+Across 440 occurrences, 0 had missing or conflicting venue, 5 had missing or conflicting publication type, 0 had missing authors and 0 had missing year under the current checks. These are occurrence-level counts and can overlap. The preview retained 1 record-level abstract-continuation recovery diagnostic and 100 other record-level diagnostics. Only the specifically recognized abstract-continuation diagnostic is non-blocking. All other and unknown diagnostics still require individual review.
+
+Both AU and FAU lists occurred in 104 of 104 PubMed records and differed literally in all 104. V2 recognizes a narrow ASCII surname and initials pattern as compatible but explicitly ambiguous, rather than treating it as person identity. It does not upgrade such records for automatic or bulk action. The 26 groups whose primary reason is now author-list differences across records were previously reported as initials ambiguity before the additional group-level comparison. These are comparisons of recorded names, not independently adjudicated identity judgments. These files contain no labeled truth, so there is no measured false-merge rate, recall, researcher effort or time saving.

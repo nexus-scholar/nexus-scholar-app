@@ -207,3 +207,109 @@ func TestDuplicatePolicyRejectsProjectionMismatch(t *testing.T) {
 		t.Fatalf("abstract projection: %+v", got)
 	}
 }
+func TestAdvisoryAuthorEvidence(t *testing.T) {
+	for _, tc := range []struct{ left, right, want string }{
+		{"Lee J", "Lee, Jane", "compatible initials; identity remains ambiguous"},
+		{"Lee J", "Lee, John", "compatible initials; identity remains ambiguous"},
+		{"Lee J", "Li, Jane", "source author lists differ"},
+		{"Team Alpha", "Team Alpha, Research", "source author lists differ"},
+		{"李 J", "李, Jane", "source author lists differ"},
+		{"Lee J", "Lee,", "source author lists differ"},
+	} {
+		t.Run(tc.left+"/"+tc.right, func(t *testing.T) {
+			r := corpus.Record{Authors: []string{tc.right}, Fields: []corpus.Field{{Tag: "AU", Value: tc.left}, {Tag: "FAU", Value: tc.right}}}
+			if got := duplicateFieldConflict(r); got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAdvisoryTitlePreservesMeaning(t *testing.T) {
+	for _, tc := range []struct {
+		a, b  string
+		equal bool
+	}{
+		{"Effect of X", "effect of x", true},
+		{"Effect of X", "Effect of X in mice", false},
+		{"Drug A versus B", "Drug B versus A", false},
+		{"HER2+", "HER2-", false},
+		{"Phase 2", "Phase 3", false},
+	} {
+		if got := duplicateTitleEqual(tc.a, tc.b); got != tc.equal {
+			t.Errorf("%q %q got %v", tc.a, tc.b, got)
+		}
+	}
+}
+func TestAdvisoryDiagnosticClassification(t *testing.T) {
+	if duplicateDiagnosticBlocks(corpus.Diagnostic{Code: corpus.DiagRISAbstractContinuation}) {
+		t.Fatal("abstract recovery should remain visible but not block identity")
+	}
+	for _, code := range []string{corpus.DiagMultipleValues, corpus.DiagIdentifierConflict, corpus.DiagBadTag, "UNKNOWN"} {
+		if !duplicateDiagnosticBlocks(corpus.Diagnostic{Code: code}) {
+			t.Fatalf("unsafe diagnostic %q", code)
+		}
+	}
+}
+func TestAdvisoryAuthorOrderAndConflictingExpansions(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields []corpus.Field
+	}{
+		{"expanded collision", []corpus.Field{{Tag: "AU", Value: "Lee J"}, {Tag: "FAU", Value: "Lee, Jane"}, {Tag: "A1", Value: "Lee, John"}}},
+		{"reordered", []corpus.Field{{Tag: "AU", Value: "Lee J"}, {Tag: "AU", Value: "Chen A"}, {Tag: "FAU", Value: "Chen, Alice"}, {Tag: "FAU", Value: "Lee, Jane"}}},
+		{"omitted", []corpus.Field{{Tag: "AU", Value: "Lee J"}, {Tag: "FAU", Value: "Lee, Jane"}, {Tag: "FAU", Value: "Chen, Alice"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := corpus.Record{Authors: []string{"Lee, Jane"}, Fields: tc.fields}
+			for i := 0; i < 20; i++ {
+				if got := duplicateFieldConflict(r); got != "source author lists differ" {
+					t.Fatalf("ambiguous or unstable conflict: %s", got)
+				}
+			}
+		})
+	}
+}
+
+func TestAdvisoryIdentifierConflictsRetainAllSources(t *testing.T) {
+	records := map[string]DuplicateOccurrenceEvidence{
+		"a": {Record: corpus.Record{Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: corpus.IdentifierPMID, Value: "00123"}}}},
+		"b": {Record: corpus.Record{}},
+		"c": {Record: corpus.Record{Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/b"}, {Kind: corpus.IdentifierPMID, Value: "123"}}}},
+	}
+	conflicts := duplicateIdentifierConflicts([]string{"a", "b", "c"}, records)
+	if len(conflicts) != 1 || conflicts[0].Kind != "doi" || len(conflicts[0].Values) != 2 || conflicts[0].Values[0].Ref != "a" || conflicts[0].Values[1].Ref != "c" {
+		t.Fatalf("lost identifier evidence: %+v", conflicts)
+	}
+}
+func TestDuplicatePolicyChecksExpandedNamesBeforeInitialAmbiguity(t *testing.T) {
+	makeRecord := func(name string) corpus.Record {
+		input := "PMID- 123\nTI  - Study\nFAU - Lee, " + name + "\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n"
+		parsed, err := corpus.Parse("test.nbib", []byte(input))
+		if err != nil || len(parsed.Records) != 1 {
+			t.Fatal(err)
+		}
+		return parsed.Records[0]
+	}
+	jane, john := makeRecord("Jane"), makeRecord("John")
+	if got := classifyDuplicateGroup([]corpus.Record{jane, john}); got.Disposition != DuplicateIndividualReview || got.Reason != "different author lists" {
+		t.Fatalf("expanded conflict: %+v", got)
+	}
+	if got := classifyDuplicateGroup([]corpus.Record{jane, jane}); got.Disposition != DuplicateIndividualReview || got.Reason != "compatible initials; identity remains ambiguous" {
+		t.Fatalf("matching names: %+v", got)
+	}
+}
+func TestBlockDuplicateGroupRemovesEligibilityAndPrioritizesBlockingReason(t *testing.T) {
+	for _, disposition := range []DuplicateDisposition{DuplicateAutomatic, DuplicateBulkReview} {
+		group := DuplicateReviewGroup{Disposition: disposition, Reason: "eligible", Reasons: []string{"eligible"}}
+		blockDuplicateGroup(&group, "identifier conflict")
+		if group.Reason != "identifier conflict" || len(group.Reasons) != 1 || group.Reasons[0] != "identifier conflict" || group.Disposition != DuplicateIndividualReview {
+			t.Fatalf("stale eligibility: %+v", group)
+		}
+	}
+	group := DuplicateReviewGroup{Disposition: DuplicateIndividualReview, Reason: "missing year", Reasons: []string{"missing year"}}
+	blockDuplicateGroup(&group, "identifier conflict")
+	if len(group.Reasons) != 2 || group.Reasons[0] != "identifier conflict" || group.Reasons[1] != "missing year" {
+		t.Fatalf("lost blocking details: %+v", group)
+	}
+}

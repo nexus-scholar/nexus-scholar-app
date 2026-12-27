@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -14,7 +15,7 @@ const (
 	DuplicateAutomatic        DuplicateDisposition = "automatic_eligible"
 	DuplicateBulkReview       DuplicateDisposition = "bulk_review_eligible"
 	DuplicateIndividualReview DuplicateDisposition = "individual_review"
-	duplicatePolicyVersion                         = "nexus-duplicate-policy-v1"
+	duplicatePolicyVersion                         = "nexus-duplicate-policy-v2"
 )
 
 type duplicateAssessment struct {
@@ -35,10 +36,15 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 	var authors []string
 	var year int
 	allDOI := true
+	ambiguousSourceAuthors := false
 	for i, r := range records {
 		if reason := duplicateFieldConflict(r); reason != "" {
-			result.Reason = reason
-			return result
+			if reason == "compatible initials; identity remains ambiguous" {
+				ambiguousSourceAuthors = true
+			} else {
+				result.Reason = reason
+				return result
+			}
 		}
 		name := foldDuplicateValue(r.Title)
 		if len(r.Authors) == 0 || r.Year == nil {
@@ -52,11 +58,24 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 			result.Reason = "different author lists"
 			return result
 		}
+		ambiguousAuthor := false
 		for j := range authors {
-			if foldDuplicateValue(authors[j]) != foldDuplicateValue(r.Authors[j]) {
-				result.Reason = "different author lists"
+			left, right := foldDuplicateValue(authors[j]), foldDuplicateValue(r.Authors[j])
+			if left == "" || right == "" {
+				result.Reason = "missing author name"
 				return result
 			}
+			if left != right {
+				if !initialsCompatible(left, right) {
+					result.Reason = "different author lists"
+					return result
+				}
+				ambiguousAuthor = true
+			}
+		}
+		if ambiguousAuthor {
+			result.Reason = "compatible initials; identity remains ambiguous"
+			return result
 		}
 		journal, ok := duplicateVenue(r.Fields)
 		publication, validType := duplicatePublicationType(r.PublicationTypes)
@@ -68,7 +87,7 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 			title, author, venue, kind, year = name, first, journal, publication, *r.Year
 		} else {
 			switch {
-			case title != name:
+			case !duplicateTitleEqual(title, name):
 				result.Reason = "titles differ across records"
 			case author != first:
 				result.Reason = "first authors differ across records"
@@ -81,7 +100,7 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 			default:
 				break
 			}
-			if title != name || author != first || venue != journal || kind != publication || year != *r.Year {
+			if !duplicateTitleEqual(title, name) || author != first || venue != journal || kind != publication || year != *r.Year {
 				return result
 			}
 		}
@@ -121,6 +140,10 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 		if recordDOI == "" {
 			allDOI = false
 		}
+	}
+	if ambiguousSourceAuthors {
+		result.Reason = "compatible initials; identity remains ambiguous"
+		return result
 	}
 	if allDOI {
 		result.Disposition = DuplicateAutomatic
@@ -179,6 +202,9 @@ func duplicateFieldConflict(record corpus.Record) string {
 		tag := strings.ToUpper(strings.TrimSpace(field.Tag))
 		value := foldDuplicateValue(field.Value)
 		if value == "" {
+			if tag == "AU" || tag == "A1" || tag == "FAU" {
+				return "missing source author name"
+			}
 			continue
 		}
 		var group string
@@ -201,19 +227,34 @@ func duplicateFieldConflict(record corpus.Record) string {
 		scalars[group] = value
 	}
 	var authors []string
-	for _, list := range authorLists {
-		if authors == nil {
+	keys := make([]string, 0, len(authorLists))
+	for key := range authorLists {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	ambiguous := false
+	for i, key := range keys {
+		list := authorLists[key]
+		if i == 0 {
 			authors = list
-			continue
 		}
-		if len(authors) != len(list) {
-			return "source author lists differ"
-		}
-		for i := range authors {
-			if authors[i] != list[i] {
+		for j := 0; j < i; j++ {
+			other := authorLists[keys[j]]
+			if len(other) != len(list) {
 				return "source author lists differ"
 			}
+			for k := range list {
+				if other[k] != list[k] {
+					if !initialsCompatible(other[k], list[k]) {
+						return "source author lists differ"
+					}
+					ambiguous = true
+				}
+			}
 		}
+	}
+	if ambiguous {
+		return "compatible initials; identity remains ambiguous"
 	}
 	if value := scalars["year"]; value != "" {
 		match := duplicateYearPattern.FindStringSubmatch(value)
@@ -236,4 +277,60 @@ func duplicateFieldConflict(record corpus.Record) string {
 		}
 	}
 	return ""
+}
+
+// Exact case and whitespace folding only. Punctuation, order and all words
+// remain significant, including signs, numbers and population qualifiers.
+func duplicateTitleEqual(a, b string) bool { return foldDuplicateValue(a) == foldDuplicateValue(b) }
+
+// Initial compatibility is not identity. Only a narrow ASCII representation
+// is recognized and callers always keep the case for individual review.
+func initialsCompatible(a, b string) bool {
+	return initialsOneWay(a, b) || initialsOneWay(b, a)
+}
+
+func initialsOneWay(short, full string) bool {
+	short = foldDuplicateValue(short)
+	full = foldDuplicateValue(full)
+	surname, given, ok := strings.Cut(full, ",")
+	if !ok || surname == "" || given == "" || strings.Contains(given, ",") {
+		return false
+	}
+	parts := strings.Fields(short)
+	if len(parts) != 2 || parts[0] != strings.TrimSpace(surname) {
+		return false
+	}
+	initials := strings.TrimSuffix(parts[1], ".")
+	if len(initials) == 0 || len(initials) > 4 {
+		return false
+	}
+	for _, ch := range surname + initials {
+		if ch < 'a' || ch > 'z' {
+			return false
+		}
+	}
+	names := strings.Fields(given)
+	if len(names) != len(initials) {
+		return false
+	}
+	for i, name := range names {
+		if len(name) < 2 {
+			return false
+		}
+		for _, ch := range name {
+			if ch < 'a' || ch > 'z' {
+				return false
+			}
+		}
+		if name[0] != initials[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Unknown diagnostics fail closed. Abstract-continuation recovery is retained
+// as source evidence but does not on its own contradict bibliographic identity.
+func duplicateDiagnosticBlocks(d corpus.Diagnostic) bool {
+	return d.Code != corpus.DiagRISAbstractContinuation
 }
