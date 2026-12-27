@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -565,10 +566,27 @@ func (s *Store) CreateScreeningBatch(ctx context.Context, actor, workspaceID, re
 		return ScreeningBatch{}, replayErr
 	} else if found {
 		var result ScreeningBatch
-		if json.Unmarshal(stored, &result) != nil {
+		decoder := json.NewDecoder(strings.NewReader(string(stored)))
+		decoder.DisallowUnknownFields()
+		if !json.Valid(stored) || decoder.Decode(&result) != nil {
 			return ScreeningBatch{}, ErrUnavailable
 		}
-		return result, nil
+		var eventID string
+		if err = tx.QueryRowContext(ctx, `SELECT event_id FROM screening_requests WHERE actor=? AND operation='create_batch' AND request_key=?`, actor, key).Scan(&eventID); err != nil || eventID == "" || eventID != result.ID {
+			return ScreeningBatch{}, ErrUnavailable
+		}
+		if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
+			return ScreeningBatch{}, err
+		}
+		snapshot, err := readCorpusSnapshot(ctx, tx, reviewID)
+		if err != nil {
+			return ScreeningBatch{}, err
+		}
+		persisted, err := loadScreeningBatch(ctx, tx, reviewID, eventID)
+		if err != nil || persisted.SnapshotID != snapshot.ID || !reflect.DeepEqual(result, persisted) {
+			return ScreeningBatch{}, ErrUnavailable
+		}
+		return persisted, nil
 	}
 	if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
 		return ScreeningBatch{}, err

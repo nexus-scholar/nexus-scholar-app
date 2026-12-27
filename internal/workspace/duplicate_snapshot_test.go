@@ -9,6 +9,54 @@ import (
 	"testing"
 )
 
+func TestDecisionRejectsChangedSourceDespiteUnchangedClassification(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	p, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := s.ConfirmDraft(ctx, actor, w.ID, d.ID, "protocol", p.ID, p.Fingerprint, p.RequiredAcknowledgments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nAB  - First abstract\nDO  - 10.1000/a\nER  -\n" + "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nAB  - Other abstract\nDO  - 10.1000/a\nER  -\n"
+	source, err := s.StageSource(ctx, actor, w.ID, review.ReviewID, "stage", "Synthetic", "records.ris", []byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := s.PreviewCorpus(ctx, actor, w.ID, review.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := preview.DuplicateReview.Groups[0].Members
+	_, err = s.RecordDuplicateDecision(ctx, actor, w.ID, review.ReviewID, "decision", DuplicateDecisionInput{PreviewDigest: preview.PreviewDigest, Members: refs, Action: "confirm", Representative: refs[0], Rationale: "Reviewed abstracts"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := s.draftDB(ctx, actor, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	changed := strings.Replace(raw, "Other abstract", "Altered abstract", 1)
+	if _, err = db.ExecContext(ctx, `UPDATE corpus_sources SET original_bytes=?,sha256=?,byte_size=? WHERE id=?`, []byte(changed), digest([]byte(changed)), len(changed), source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE corpus_records SET abstract='Altered abstract' WHERE source_id=? AND position=2`, source.ID); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.PreviewCorpus(ctx, actor, w.ID, review.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(current.DecisionResolution.Conflicts) == 0 {
+		t.Fatal("changed source accepted as reviewed evidence")
+	}
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, review.ReviewID, "accept", current.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
+		t.Fatalf("changed source accepted: %v", err)
+	}
+}
+
 func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
 	protocol, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
@@ -73,6 +121,10 @@ func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	replayedBatch, err := s.CreateScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, "batch")
+	if err != nil || !reflect.DeepEqual(replayedBatch, batch) {
+		t.Fatalf("valid batch retry: %+v %v", replayedBatch, err)
+	}
 	view, err := s.GetScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, batch.ID, "Reviewer", false)
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +141,19 @@ func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	var batchResponse []byte
+	if err = db.QueryRowContext(ctx, `SELECT response FROM screening_requests WHERE actor=? AND operation='create_batch' AND request_key='batch'`, actor).Scan(&batchResponse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE screening_requests SET response='{}' WHERE actor=? AND operation='create_batch' AND request_key='batch'`, actor); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CreateScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, "batch"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("corrupt batch receipt accepted: %v", err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE screening_requests SET response=? WHERE actor=? AND operation='create_batch' AND request_key='batch'`, batchResponse, actor); err != nil {
+		t.Fatal(err)
+	}
 	var matching []byte
 	var algorithm string
 	if err = db.QueryRowContext(ctx, `SELECT matching,dedup_algorithm_version FROM corpus_snapshots WHERE id=?`, snapshot.ID).Scan(&matching, &algorithm); err != nil {
@@ -111,6 +176,9 @@ func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 	}
 	if _, err = s.GetScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, batch.ID, "Reviewer", false); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("altered screening accepted: %v", err)
+	}
+	if _, err = s.CreateScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, "batch"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("batch replay on altered snapshot: %v", err)
 	}
 	if _, err = s.CastVote(ctx, actor, w.ID, receipt.ReviewID, batch.ID, snapshot.Studies[0].ID, "vote", ScreeningVoteInput{Seat: "Reviewer", Outcome: "INCLUDE"}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("replayed vote on altered binding: %v", err)
