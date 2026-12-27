@@ -28,7 +28,7 @@ type Props = {
     sourceLabels: Map<string, string>;
     evidence: Map<string, Record<string, string>>;
     disabled: boolean;
-    onApply: (input: BatchApplyInput) => void;
+    onApply: (input: BatchApplyInput) => Promise<void>;
 };
 
 const PAGE_SIZE = 50;
@@ -52,7 +52,8 @@ function BatchReview({ preview, records, sourceLabels, evidence, disabled, onApp
     const ready =
         selectedGroups.length > 0 &&
         selectedGroups.every((group) => group.members.includes(selected[JSON.stringify(group.members)])) &&
-        rationale.trim().length > 0;
+        rationale.trim().length > 0 &&
+        Array.from(rationale.trim()).length <= 1000;
 
     function label(ref: string) {
         const record = byRef.get(ref);
@@ -79,8 +80,9 @@ function BatchReview({ preview, records, sourceLabels, evidence, disabled, onApp
                     Batch duplicate review
                 </CardTitle>
                 <CardDescription>
-                    Select groups to review and choose a preferred record for each. Only selected groups will be
-                    submitted; no groups are merged without your explicit approval.
+                    Select groups to review and choose a preferred record for each. Approval records decisions for only
+                    the selected groups. Undo restores the underlying matching proposals, which can include existing
+                    groups.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -256,19 +258,20 @@ function BatchReview({ preview, records, sourceLabels, evidence, disabled, onApp
                         onChange={(event) => setRationale(event.target.value)}
                     />
                 </label>
+                {Array.from(rationale.trim()).length > 1000 && <p>Rationale must be at most 1,000 characters.</p>}
                 <Button
                     type="button"
                     disabled={disabled || submitted || !ready}
                     onClick={() => {
                         setSubmitted(true);
-                        onApply({
+                        void onApply({
                             preview_digest: preview.preview_digest,
                             decisions: selectedGroups.map((group) => ({
                                 members: group.members,
                                 representative: selected[JSON.stringify(group.members)],
                             })),
                             rationale: rationale.trim(),
-                        });
+                        }).finally(() => setSubmitted(false));
                     }}
                 >
                     Approve selected groups

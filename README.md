@@ -44,6 +44,8 @@ The preview and snapshot APIs return candidate pairs, evidence, conflicts and a 
 
 Batch review offers only complete, non-overlapping groups with consistent evidence. Inspect the records, select groups, choose a preferred record for each and give a rationale before approving; approval is explicit and limited to 50 groups at a time. Excluded groups remain available for individual review. Before acceptance, an unchanged batch can be undone as a whole; if any of its decisions has changed, review and undo those decisions individually. Batch actions and reversals are recorded in the decision history.
 
+Undo restores the underlying matching proposals, which can still contain automatically grouped records. A temporary submission error leaves the batch draft available for retry; a stale preview requires a fresh review.
+
 Use a fresh workspace for this version. Workspace schema 13 adds a distinct Discovery source format. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
 
 ~~~powershell

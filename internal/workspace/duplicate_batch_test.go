@@ -106,7 +106,7 @@ func TestBatchApprovalIsAtomicReplayableAndReversible(t *testing.T) {
 		t.Fatalf("undo replay: %+v %v", replayUndo, err)
 	}
 	summaries, err = s.ListDuplicateBatches(ctx, actor, w.ID, receipt.ReviewID)
-	if err != nil || len(summaries) != 1 || summaries[0].CanUndo {
+	if err != nil || len(summaries) != 1 || summaries[0].CanUndo || summaries[0].UndoReason != "this batch was undone" {
 		t.Fatalf("undo status: %+v %v", summaries, err)
 	}
 	fresh, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
@@ -219,7 +219,7 @@ func TestBatchUndoRejectsChangedChildWithoutPartialReversal(t *testing.T) {
 		t.Fatalf("partial history: %+v %v", history, err)
 	}
 	summaries, err := s.ListDuplicateBatches(ctx, actor, w.ID, receipt.ReviewID)
-	if err != nil || len(summaries) != 1 || summaries[0].CanUndo {
+	if err != nil || len(summaries) != 1 || summaries[0].CanUndo || summaries[0].UndoReason != "one or more decisions have changed; undo them individually" {
 		t.Fatalf("mixed batch incorrectly reversible: %+v %v", summaries, err)
 	}
 }

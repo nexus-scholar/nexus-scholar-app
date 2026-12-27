@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
+	"strings"
 
 	"app/internal/localauth"
 	"app/internal/workspace"
@@ -16,8 +18,11 @@ import (
 // fields, so two source selections cannot be silently collapsed by decoding.
 func duplicateBatchJSON(body []byte, target any) error {
 	decoder := json.NewDecoder(bytes.NewReader(body))
-	var value func() error
-	value = func() error {
+	var value func(reflect.Type) error
+	value = func(expected reflect.Type) error {
+		for expected != nil && expected.Kind() == reflect.Pointer {
+			expected = expected.Elem()
+		}
 		token, err := decoder.Token()
 		if err != nil {
 			return err
@@ -42,7 +47,22 @@ func duplicateBatchJSON(body []byte, target any) error {
 					return errors.New("duplicate key")
 				}
 				seen[name] = true
-				if err = value(); err != nil {
+				var child reflect.Type
+				if expected != nil && expected.Kind() == reflect.Struct {
+					for i := 0; i < expected.NumField(); i++ {
+						field := expected.Field(i)
+						if strings.Split(field.Tag.Get("json"), ",")[0] == name {
+							child = field.Type
+							break
+						}
+					}
+					if child == nil {
+						return errors.New("unknown field")
+					}
+				} else if expected != nil && expected.Kind() == reflect.Map {
+					child = expected.Elem()
+				}
+				if err = value(child); err != nil {
 					return err
 				}
 			}
@@ -52,8 +72,12 @@ func duplicateBatchJSON(body []byte, target any) error {
 			}
 			return nil
 		case '[':
+			var child reflect.Type
+			if expected != nil && (expected.Kind() == reflect.Slice || expected.Kind() == reflect.Array) {
+				child = expected.Elem()
+			}
 			for decoder.More() {
-				if err = value(); err != nil {
+				if err = value(child); err != nil {
 					return err
 				}
 			}
@@ -66,7 +90,7 @@ func duplicateBatchJSON(body []byte, target any) error {
 			return errors.New("invalid delimiter")
 		}
 	}
-	if err := value(); err != nil {
+	if err := value(reflect.TypeOf(target)); err != nil {
 		return err
 	}
 	if _, err := decoder.Token(); err != io.EOF {

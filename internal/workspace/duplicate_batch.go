@@ -573,7 +573,7 @@ func (s *Store) ListDuplicateBatches(ctx context.Context, actor, workspaceID, re
 	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM corpus_snapshots WHERE review_id=?`, reviewID).Scan(&accepted); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT envelope FROM audit_events WHERE encoding='contract-v1' AND json_extract(CAST(envelope AS TEXT),'$.action')='duplicate_batch' AND json_extract(CAST(envelope AS TEXT),'$.payload.review_id')=? ORDER BY sequence`, reviewID)
+	rows, err := tx.QueryContext(ctx, `SELECT envelope FROM audit_events WHERE encoding='contract-v1' AND json_extract(CAST(envelope AS TEXT),'$.action') IN ('duplicate_batch','duplicate_batch_undo') AND json_extract(CAST(envelope AS TEXT),'$.payload.review_id')=? ORDER BY sequence`, reviewID)
 	if err != nil {
 		return nil, err
 	}
@@ -592,14 +592,34 @@ func (s *Store) ListDuplicateBatches(ctx context.Context, actor, workspaceID, re
 	}
 	rows.Close()
 	result := []DuplicateBatchSummary{}
+	undone := map[string][]string{}
 	for _, raw := range rawEvents {
 		var event struct {
+			Action  string              `json:"action"`
+			Payload duplicateBatchAudit `json:"payload"`
+		}
+		if json.Unmarshal(raw, &event) != nil {
+			return nil, ErrUnavailable
+		}
+		if event.Action == "duplicate_batch_undo" {
+			if event.Payload.OriginalBatchID == "" || len(event.Payload.ChildIDs) == 0 || undone[event.Payload.OriginalBatchID] != nil {
+				return nil, ErrUnavailable
+			}
+			undone[event.Payload.OriginalBatchID] = event.Payload.ChildIDs
+		}
+	}
+	for _, raw := range rawEvents {
+		var event struct {
+			Action  string              `json:"action"`
 			ID      string              `json:"object_id"`
 			Actor   string              `json:"actor_id"`
 			Payload duplicateBatchAudit `json:"payload"`
 		}
 		if json.Unmarshal(raw, &event) != nil || event.ID == "" || event.Actor == "" || event.Actor != event.Payload.Actor || event.Payload.ReviewID != reviewID || event.Payload.RequestHash == "" || len(event.Payload.ChildIDs) == 0 || len(event.Payload.ChildIDs) > maxDuplicateBatch {
 			return nil, ErrUnavailable
+		}
+		if event.Action == "duplicate_batch_undo" {
+			continue
 		}
 		item := DuplicateBatchSummary{ID: event.ID, Actor: event.Actor, Decisions: []DuplicateBatchSummaryDecision{}, CanUndo: accepted == 0}
 		if accepted != 0 {
@@ -621,6 +641,19 @@ func (s *Store) ListDuplicateBatches(ctx context.Context, actor, workspaceID, re
 					item.UndoReason = "one or more decisions have changed; undo them individually"
 				}
 			}
+		}
+		if undoIDs := undone[event.ID]; undoIDs != nil {
+			if len(undoIDs) != len(event.Payload.ChildIDs) {
+				return nil, ErrUnavailable
+			}
+			for i, undoID := range undoIDs {
+				undo, ok := byID[undoID]
+				if !ok || undo.Action != "undo" || undo.SupersedesID != event.Payload.ChildIDs[i] {
+					return nil, ErrUnavailable
+				}
+			}
+			item.CanUndo = false
+			item.UndoReason = "this batch was undone"
 		}
 		result = append(result, item)
 	}

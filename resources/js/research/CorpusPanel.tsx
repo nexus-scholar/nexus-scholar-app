@@ -241,14 +241,15 @@ export default function CorpusPanel({
             await request(path, 'POST', body, batchKey.current.value);
             batchKey.current = null;
             await reload();
+            setBatchEpoch((value) => value + 1);
         } catch (e) {
             setMessage((e as Error).message);
             if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') {
                 batchKey.current = null;
                 await reload();
+                setBatchEpoch((value) => value + 1);
             }
         } finally {
-            setBatchEpoch((value) => value + 1);
             setBusy('');
         }
     }
@@ -476,7 +477,7 @@ export default function CorpusPanel({
                                 sourceLabels={sourceLabels}
                                 disabled={disabled || busy !== ''}
                                 onApply={(input: BatchApplyInput) =>
-                                    void batchCommand(`${corpusPath}/duplicate-batches`, JSON.stringify(input))
+                                    batchCommand(`${corpusPath}/duplicate-batches`, JSON.stringify(input))
                                 }
                             />
                         )}
@@ -484,6 +485,8 @@ export default function CorpusPanel({
                             <BatchHistory
                                 key={`${preview.preview_digest}/${batchEpoch}`}
                                 batches={batches}
+                                records={studies.flatMap((study) => study.records)}
+                                sourceLabels={sourceLabels}
                                 disabled={disabled || busy !== ''}
                                 onUndo={(id, rationale) =>
                                     void batchCommand(
@@ -1633,14 +1636,25 @@ function CandidateReview({
 
 function BatchHistory({
     batches,
+    records,
+    sourceLabels,
     disabled,
     onUndo,
 }: {
     batches: BatchSummary[];
+    records: CorpusRecord[];
+    sourceLabels: Map<string, string>;
     disabled: boolean;
     onUndo: (id: string, rationale: string) => void;
 }) {
     const [rationale, setRationale] = useState<Record<string, string>>({});
+    const byRef = new Map(records.map((record) => [record.occurrence_ref, record]));
+    const label = (ref: string) => {
+        const record = byRef.get(ref);
+        return record
+            ? `${sourceLabels.get(record.source_id) ?? 'Source'} · record ${record.position} · ${record.title || '(no title)'} · source ${record.source_id}`
+            : `Unavailable record · ${ref}`;
+    };
     return (
         <Card>
             <CardHeader>
@@ -1658,6 +1672,11 @@ function BatchHistory({
                         <p>
                             Batch {batch.id} · {batch.decisions.length} groups · {batch.actor}
                         </p>
+                        <ul className="list-disc pl-5">
+                            {batch.decisions.map((decision) => (
+                                <li key={decision.id}>{decision.members.map(label).join('; ')}</li>
+                            ))}
+                        </ul>
                         {batch.can_undo ? (
                             <>
                                 <label>
@@ -1673,10 +1692,17 @@ function BatchHistory({
                                         }
                                     />
                                 </label>
+                                {Array.from((rationale[batch.id] ?? '').trim()).length > 1000 && (
+                                    <p>Reason must be at most 1,000 characters.</p>
+                                )}
                                 <Button
                                     type="button"
                                     variant="outline"
-                                    disabled={disabled || !(rationale[batch.id] ?? '').trim()}
+                                    disabled={
+                                        disabled ||
+                                        !(rationale[batch.id] ?? '').trim() ||
+                                        Array.from((rationale[batch.id] ?? '').trim()).length > 1000
+                                    }
                                     onClick={() => onUndo(batch.id, rationale[batch.id].trim())}
                                 >
                                     Undo batch
