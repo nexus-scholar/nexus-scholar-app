@@ -49,6 +49,7 @@ func TestResearchScreeningHTTPJourney(t *testing.T) {
 			t.Fatalf("stage %s: %d %s", key, status, body)
 		}
 	}
+	reviewUnsafeGroups(t, store, actor, ws.ID, reviewID)
 	headers := headersFor(h, t)
 	headers["Idempotency-Key"] = "accept-screening"
 	headers["Content-Type"] = "application/json"

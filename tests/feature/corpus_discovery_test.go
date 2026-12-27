@@ -107,6 +107,7 @@ func TestStructuredDiscoveryCorpus(t *testing.T) {
 	if err != nil || preview.RecordCount != 8 || preview.StudyCount != 7 || len(preview.Candidates) != 3 || preview.Studies[3].Rule != "doi" || len(preview.Studies[3].Records) != 2 {
 		t.Fatalf("matching: %+v %v", preview, err)
 	}
+	preview = reviewUnsafeGroups(t, store, actor, ws.ID, review)
 	snapshot, err := store.AcceptCorpus(ctx, actor, ws.ID, review, "accepted", preview.PreviewDigest)
 	if err != nil {
 		t.Fatal(err)
@@ -165,5 +166,62 @@ func TestStructuredDiscoveryCorpus(t *testing.T) {
 	}
 	if _, err = store.GetCorpusSnapshot(ctx, actor, ws.ID, review); !errors.Is(err, workspace.ErrUnavailable) {
 		t.Fatalf("changed source accepted: %v", err)
+	}
+}
+
+func TestResolvedSnapshotPreservesDiscoveryOccurrence(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "resolved-discovery", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "resolved-discovery")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok","message-type":"work-list","message":{"total-results":1,"items":[{"title":["Synthetic study"],"author":[{"family":"Lee"}],"issued":{"date-parts":[[2024]]},"type":"journal-article","container-title":["Field Studies"],"DOI":"10.1000/map"}]}}`))
+	}))
+	defer server.Close()
+	store.SetDiscoveryProviders(providers.New(providers.Config{Live: true, BaseURLs: map[string]string{"crossref": server.URL}}))
+	run, err := store.StartDiscovery(ctx, actor, ws.ID, "run", workspace.DiscoveryOptions{Scope: workspace.DiscoveryScope{Kind: "review", ID: review}, Purpose: discovery.PurposeHarvest, Providers: []string{"crossref"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"one", "two"} {
+		if _, err = store.StageDiscoveryRun(ctx, actor, ws.ID, review, run.ID, key, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := before.DuplicateReview.Groups[0].Members
+	_, err = store.RecordDuplicateDecision(ctx, actor, ws.ID, review, "separate", workspace.DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: refs, Action: "keep_separate", Rationale: "Reviewed separately"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := store.AcceptCorpus(ctx, actor, ws.ID, review, "accept", after.PreviewDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Studies) != 2 || snapshot.Studies[0].Records[0].Discovery == nil || snapshot.Studies[0].ResolvedFields.Venue == nil || *snapshot.Studies[0].ResolvedFields.Venue != "Field Studies" {
+		t.Fatalf("discovery binding: %+v", snapshot)
+	}
+	readback, err := store.GetCorpusSnapshot(ctx, actor, ws.ID, review)
+	if err != nil || len(readback.Studies) != 2 || readback.Studies[0].Records[0].Discovery.RunID != run.ID {
+		t.Fatalf("discovery readback: %+v %v", readback, err)
 	}
 }

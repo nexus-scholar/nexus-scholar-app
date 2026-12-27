@@ -74,27 +74,24 @@ function studyKey(study: CorpusStudy): string {
 }
 
 function studyTitle(study: CorpusStudy): string {
-    return representative(study)?.title?.trim() || '(no title)';
+    return (study.resolved_fields ? study.resolved_fields.title : representative(study)?.title)?.trim() || '(no title)';
 }
 
 function studyYear(study: CorpusStudy): number | null {
-    return representative(study)?.year ?? null;
+    return (study.resolved_fields ? study.resolved_fields.year : representative(study)?.year) ?? null;
 }
 
 function studyDOI(study: CorpusStudy): string {
-    for (const record of study.records) {
-        if (record.doi_normalized) return record.doi_normalized;
-    }
-    for (const record of study.records) {
-        if (record.doi_original) return record.doi_original;
-    }
-    return '';
+    return [
+        ...new Set(study.records.map((record) => record.doi_normalized || record.doi_original).filter(Boolean)),
+    ].join(' / ');
 }
 
 function authorLine(study: CorpusStudy): string {
     const record = representative(study);
-    const authors = record?.authors ?? [];
-    if (authors.length === 0) return record?.first_author_surname ?? 'No authors';
+    const authors = study.resolved_fields ? study.resolved_fields.authors : (record?.authors ?? []);
+    if (authors.length === 0)
+        return study.resolved_fields ? 'No authors' : (record?.first_author_surname ?? 'No authors');
     if (authors.length <= 3) return authors.join('; ');
     return `${authors.slice(0, 3).join('; ')} et al.`;
 }
@@ -122,6 +119,10 @@ function ruleLabel(rule: string): string {
             return 'Merged by title, author and year';
         case 'singleton':
             return 'Single record';
+        case 'researcher_decision':
+            return 'Grouped by researcher';
+        case 'researcher_keep_separate':
+            return 'Kept separate by researcher';
         default:
             return rule || 'Merged';
     }
@@ -286,7 +287,8 @@ export default function CorpusPanel({
     const recordCount = snapshot?.record_count ?? preview?.record_count ?? 0;
     const studyCount = snapshot?.study_count ?? preview?.study_count ?? 0;
     const duplicateCount = studies.reduce(
-        (total, study) => total + (study.records.length > 1 ? study.records.length : 0),
+        (total, study) =>
+            total + (study.records.length > 1 && study.rule !== 'researcher_decision' ? study.records.length : 0),
         0,
     );
     const matching = snapshot ?? preview;
@@ -305,7 +307,7 @@ export default function CorpusPanel({
 
     return (
         <TooltipProvider delay={400}>
-            <section className="flex min-w-0 flex-col gap-4" aria-label="Corpus">
+            <section className="flex min-w-0 flex-col gap-4" aria-label="Corpus" aria-busy={loading || busy !== ''}>
                 <Card>
                     <CardHeader>
                         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -353,7 +355,7 @@ export default function CorpusPanel({
                                             busy !== '' ||
                                             disabled ||
                                             !preview.preview_digest ||
-                                            (preview.decision_resolution?.decisions.length ?? 0) > 0
+                                            (preview.decision_resolution?.conflicts.length ?? 0) > 0
                                         }
                                         onClick={() => void accept()}
                                     >
@@ -549,8 +551,8 @@ function DecisionPreview({
                     Duplicate decisions preview
                 </CardTitle>
                 <CardDescription>
-                    Review only. Decisions cannot yet be applied to an accepted corpus. Undo all active decisions to
-                    accept.
+                    Review the proposed groups and field sources. Acceptance freezes these choices; overlapping or
+                    incomplete decisions must be resolved first.
                 </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
@@ -614,11 +616,24 @@ function DecisionPreview({
                     <div key={index} className="text-sm">
                         Proposed group: {item.members.map(label).join('; ')}
                         {item.representative && <div>Preferred record: {label(item.representative)}</div>}
-                        {Object.entries(item.field_sources ?? {}).map(([field, ref]) => (
-                            <div key={field}>
-                                {field}: {label(ref)}
-                            </div>
-                        ))}
+                        {item.resolved &&
+                            Object.entries(item.resolved.sources).map(([field, ref]) => {
+                                const values = item.resolved as unknown as Record<
+                                    string,
+                                    string | number | string[] | null | undefined
+                                >;
+                                const value = values[field];
+                                return (
+                                    <div key={field}>
+                                        {field}: {Array.isArray(value) ? value.join('; ') : (value ?? 'Not available')}{' '}
+                                        — {label(ref)} (
+                                        {item.resolved!.explicit_fields.includes(field)
+                                            ? 'chosen'
+                                            : 'preferred record fallback'}
+                                        )
+                                    </div>
+                                );
+                            })}
                     </div>
                 ))}
                 {pages > 1 && (
@@ -1104,11 +1119,12 @@ function StudiesSection({
                                         const id = studyKey(study);
                                         const open = expanded.has(id);
                                         const merged = study.records.length > 1;
+                                        const expandable = merged || !!study.resolved_fields;
                                         return (
                                             <Fragment key={id}>
                                                 <TableRow>
                                                     <TableCell className="align-top">
-                                                        {merged && (
+                                                        {expandable && (
                                                             <Button
                                                                 variant="ghost"
                                                                 size="icon-xs"
@@ -1117,8 +1133,12 @@ function StudiesSection({
                                                                 aria-controls={recordsID(id, 'table')}
                                                                 aria-label={
                                                                     open
-                                                                        ? 'Hide merged records'
-                                                                        : `Show ${study.records.length} merged records`
+                                                                        ? merged
+                                                                            ? 'Hide merged records'
+                                                                            : 'Hide source details'
+                                                                        : merged
+                                                                          ? `Show ${study.records.length} merged records`
+                                                                          : 'Show source details'
                                                                 }
                                                                 onClick={() => toggleStudy(id)}
                                                             >
@@ -1181,6 +1201,7 @@ function StudiesSection({
                                 const id = studyKey(study);
                                 const open = expanded.has(id);
                                 const merged = study.records.length > 1;
+                                const expandable = merged || !!study.resolved_fields;
                                 const doi = studyDOI(study);
                                 return (
                                     <li
@@ -1207,7 +1228,7 @@ function StudiesSection({
                                             </Badge>
                                         </div>
                                         <StudySources study={study} labels={sourceLabels} />
-                                        {merged && (
+                                        {expandable && (
                                             <Button
                                                 variant="ghost"
                                                 size="sm"
@@ -1221,7 +1242,11 @@ function StudiesSection({
                                                 ) : (
                                                     <ChevronRight aria-hidden="true" />
                                                 )}
-                                                {open ? 'Hide records' : `View ${study.records.length} records`}
+                                                {open
+                                                    ? 'Hide records'
+                                                    : merged
+                                                      ? `View ${study.records.length} records`
+                                                      : 'View source details'}
                                             </Button>
                                         )}
                                         {open && (
@@ -1316,6 +1341,34 @@ function StudyRecords({
             {study.display_abstract && (
                 <p className="line-clamp-2 text-xs text-muted-foreground">{study.display_abstract}</p>
             )}
+            {study.resolved_fields && (
+                <details className="text-xs">
+                    <summary>Resolved field sources</summary>
+                    <ul>
+                        {Object.entries(study.resolved_fields.sources).map(([field, ref]) => {
+                            const record = study.records.find((item) => item.occurrence_ref === ref);
+                            const values = study.resolved_fields as unknown as Record<
+                                string,
+                                string | number | string[] | null | undefined
+                            >;
+                            const value = values[field];
+                            return (
+                                <li key={field}>
+                                    {field}: {Array.isArray(value) ? value.join('; ') : (value ?? 'Not available')} —{' '}
+                                    {record
+                                        ? `${labels.get(record.source_id) ?? 'Unknown source'} · record ${record.position} · source ${record.source_id}`
+                                        : ref}{' '}
+                                    (
+                                    {study.resolved_fields!.explicit_fields.includes(field)
+                                        ? 'chosen'
+                                        : 'preferred record fallback'}
+                                    )
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </details>
+            )}
             <ul className="flex min-w-0 flex-col divide-y divide-border overflow-hidden rounded-lg border border-border bg-card">
                 {study.records.map((record) => (
                     <li key={record.id} className="flex min-w-0 flex-col gap-1 p-3">
@@ -1336,7 +1389,7 @@ function StudyRecords({
                                 <span className="font-mono break-all">as staged:{record.doi_original}</span>
                             )}
                             {record.pubmed_id && <span className="font-mono">PMID {record.pubmed_id}</span>}
-                            <span>record #{record.position + 1}</span>
+                            <span>record #{record.position}</span>
                         </div>
                     </li>
                 ))}
@@ -1399,6 +1452,13 @@ function CandidateReview({
             ),
         [studies],
     );
+    const groupByRef = new Map(
+        studies.flatMap((study, index) => study.records.map((record) => [record.occurrence_ref, index] as const)),
+    );
+    const anyGrouped = candidates.some(
+        (candidate) =>
+            groupByRef.has(candidate.left) && groupByRef.get(candidate.left) === groupByRef.get(candidate.right),
+    );
     const pages = Math.max(1, Math.ceil(candidates.length / 20));
     const current = Math.min(page, pages - 1);
     return (
@@ -1406,7 +1466,9 @@ function CandidateReview({
             <CardHeader>
                 <CardTitle>Possible duplicates ({candidates.length})</CardTitle>
                 <CardDescription>
-                    These records remain separate studies for screening.
+                    {anyGrouped
+                        ? 'Some pairs have been grouped by a researcher decision. Check the Studies list for the resulting groups.'
+                        : 'These records remain separate studies for screening.'}
                     {!accepted && ' Review the evidence before accepting.'}
                 </CardDescription>
             </CardHeader>

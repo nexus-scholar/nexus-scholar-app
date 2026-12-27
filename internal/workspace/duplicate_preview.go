@@ -14,6 +14,7 @@ import (
 // The assessment is advisory. Neither its results nor its evidence change
 // acceptance, the existing preview digest, snapshots or screening bindings.
 type DuplicateReviewPreview struct {
+	SourceBindings          []ResolvedSourceBinding       `json:"-"`
 	RuleVersion             string                        `json:"rule_version"`
 	CandidateListIncomplete bool                          `json:"candidate_list_incomplete"`
 	SourceDiagnostics       []DuplicateSourceDiagnostics  `json:"source_diagnostics"`
@@ -31,6 +32,7 @@ type DuplicateOccurrenceEvidence struct {
 	Ref             string               `json:"ref"`
 	SourceID        string               `json:"source_id"`
 	SourceName      string               `json:"source_name"`
+	SourceLabel     string               `json:"source_label"`
 	SourceSHA256    string               `json:"source_sha256"`
 	SourceFormat    string               `json:"source_format"`
 	Position        int                  `json:"position"`
@@ -65,21 +67,22 @@ type DuplicateIdentifierConflict struct {
 }
 
 func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corpusRecordRow, preview CorpusPreview) (*DuplicateReviewPreview, error) {
-	sourceRows, err := tx.QueryContext(ctx, `SELECT id,file_name,format,sha256,original_bytes,discovery_run_id FROM corpus_sources WHERE review_id=? ORDER BY staging_seq`, reviewID)
+	sourceRows, err := tx.QueryContext(ctx, `SELECT id,label,file_name,format,sha256,original_bytes,discovery_run_id,staging_seq,parser_version FROM corpus_sources WHERE review_id=? ORDER BY staging_seq`, reviewID)
 	if err != nil {
 		return nil, err
 	}
 	defer sourceRows.Close()
 	type source struct {
-		name, format, sha, run string
-		raw                    []byte
+		label, name, format, sha, run, parser string
+		seq                                   int
+		raw                                   []byte
 	}
 	sources := map[string]source{}
 	sourceOrder := []string{}
 	for sourceRows.Next() {
 		var id string
 		var s source
-		if err := sourceRows.Scan(&id, &s.name, &s.format, &s.sha, &s.raw, &s.run); err != nil {
+		if err := sourceRows.Scan(&id, &s.label, &s.name, &s.format, &s.sha, &s.raw, &s.run, &s.seq, &s.parser); err != nil {
 			return nil, err
 		}
 		if digest(s.raw) != s.sha {
@@ -130,6 +133,11 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		parsed[id] = input
 	}
 	result := &DuplicateReviewPreview{RuleVersion: duplicatePolicyVersion, CandidateListIncomplete: preview.CandidatesTruncated, Occurrences: []DuplicateOccurrenceEvidence{}, Groups: []DuplicateReviewGroup{}, CandidateComponents: []DuplicateReviewGroup{}}
+	result.SourceBindings = []ResolvedSourceBinding{}
+	for _, id := range sourceOrder {
+		source := sources[id]
+		result.SourceBindings = append(result.SourceBindings, ResolvedSourceBinding{ID: id, Label: source.label, FileName: source.name, Format: source.format, SHA256: source.sha, StagingSeq: source.seq, ParserVersion: source.parser, DiscoveryRunID: source.run})
+	}
 	result.SourceDiagnostics = []DuplicateSourceDiagnostics{}
 	for _, id := range sourceOrder {
 		if diagnostics := parsed[id].diagnostics[0]; len(diagnostics) > 0 {
@@ -156,7 +164,7 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		if !reflect.DeepEqual(projected, row.record) || !reflect.DeepEqual(r.Identifiers, row.identifiers) {
 			return nil, ErrUnavailable
 		}
-		item := DuplicateOccurrenceEvidence{Ref: row.record.OccurrenceRef, SourceID: row.record.SourceID, SourceName: s.name, SourceSHA256: s.sha, SourceFormat: s.format, Position: row.record.Position, Record: r, Diagnostics: []corpus.Diagnostic{}}
+		item := DuplicateOccurrenceEvidence{Ref: row.record.OccurrenceRef, SourceID: row.record.SourceID, SourceName: s.name, SourceLabel: s.label, SourceSHA256: s.sha, SourceFormat: s.format, Position: row.record.Position, Record: r, Diagnostics: []corpus.Diagnostic{}}
 		if len(input.discovery) > 0 {
 			item.Discovery = &input.discovery[row.record.Position-1]
 		}

@@ -135,7 +135,13 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	}
 	manifest := [][]any{{1, upload.FileName, "nbib", upload.SHA256}, {2, harvest.FileName, "discovery", harvest.SHA256}}
 	expectedFingerprint := "sha256:" + compatSHA(mustJSON([]any{"nexus-corpus-v1", protocol, manifest, matching, wantGroups}))
-	expectedPreviewDigest := "sha256:" + compatSHA(mustJSON([]any{reviewID, expectedFingerprint, expectedStudies}))
+	basePreviewDigest := "sha256:" + compatSHA(mustJSON([]any{reviewID, expectedFingerprint, expectedStudies}))
+	expectedPreviewDigest := "sha256:" + compatSHA(mustJSON(struct {
+		Version   string   `json:"version"`
+		Policy    string   `json:"policy"`
+		Base      string   `json:"base"`
+		Decisions []string `json:"decisions"`
+	}{"nexus-corpus-resolution-v1", "nexus-duplicate-policy-v2", basePreviewDigest, []string{}}))
 	if preview.RecordCount != 4 || preview.StudyCount != 3 || preview.PreviewDigest != expectedPreviewDigest ||
 		!reflect.DeepEqual(preview.Studies, expectedStudies) {
 		t.Fatalf("Nexus preview changed: got %+v, expected digest %s and studies %+v", preview, expectedPreviewDigest, expectedStudies)
@@ -154,6 +160,8 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 		t.Fatalf("stale preview created an accepted snapshot: %d %s", status, body)
 	}
 
+	preview = reviewUnsafeGroups(t, store, actor, ws.ID, reviewID)
+	expectedStudies = preview.Studies
 	payload := map[string]string{"preview_digest": preview.PreviewDigest}
 	status, body = post(corpusBase+"/accept", "accept", payload)
 	var snapshot workspace.CorpusSnapshot
@@ -162,10 +170,10 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 		t.Fatal("snapshot lost matching evidence")
 	}
 	if snapshot.ID == "" || snapshot.ReviewID != reviewID || snapshot.ProtocolFingerprint != protocol ||
-		snapshot.ProtocolVersion != 1 || snapshot.DedupAlgorithmVersion != compatDedupVersion ||
-		snapshot.RecordCount != 4 || snapshot.StudyCount != 3 || snapshot.Fingerprint != expectedFingerprint ||
+		snapshot.ProtocolVersion != 1 || snapshot.DedupAlgorithmVersion != "nexus-corpus-resolution-v1" ||
+		snapshot.RecordCount != 4 || snapshot.StudyCount != 3 || snapshot.Fingerprint == expectedFingerprint ||
 		len(snapshot.Studies) != len(expectedStudies) {
-		t.Fatalf("unexpected accepted snapshot: %+v, expected fingerprint %s", snapshot, expectedFingerprint)
+		t.Fatalf("unexpected resolved snapshot: %+v, base fingerprint %s", snapshot, expectedFingerprint)
 	}
 	var studyIDs []string
 	for index, study := range snapshot.Studies {
@@ -193,10 +201,10 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	sortedIDs := slices.Clone(studyIDs)
 	slices.Sort(sortedIDs)
 	batchHash := compatSHA(mustJSON(map[string]any{
-		"protocol_fingerprint": protocol, "snapshot_fingerprint": expectedFingerprint, "study_ids": sortedIDs,
+		"protocol_fingerprint": protocol, "snapshot_fingerprint": snapshot.Fingerprint, "study_ids": sortedIDs,
 	}))
 	if batch.ID == "" || batch.ReviewID != reviewID || batch.SnapshotID != snapshot.ID ||
-		batch.ProtocolFingerprint != protocol || batch.SnapshotFingerprint != expectedFingerprint || batch.BatchSHA256 != batchHash {
+		batch.ProtocolFingerprint != protocol || batch.SnapshotFingerprint != snapshot.Fingerprint || batch.BatchSHA256 != batchHash {
 		t.Fatalf("screening batch lost its binding: %+v", batch)
 	}
 
@@ -208,6 +216,10 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 		{ID: studyIDs[1], Title: upload.Records[1].Title, Authors: upload.Records[1].Authors, Year: upload.Records[1].Year, Abstract: weakStudy.DisplayAbstract},
 		{ID: studyIDs[2], Title: harvest.Records[1].Title, Authors: harvest.Records[1].Authors, Year: harvest.Records[1].Year, Abstract: third.DisplayAbstract},
 	}
+	if len(screen.Studies) == 0 || len(screen.Studies[0].FieldSources) != 6 || screen.Studies[0].FieldSources[3].Field != "abstract" || !screen.Studies[0].FieldSources[3].Explicit || screen.Studies[0].FieldSources[3].OccurrenceRef != harvest.Records[0].OccurrenceRef {
+		t.Fatalf("screening provenance: %+v", screen.Studies)
+	}
+	wantScreeningStudies[0].FieldSources = append([]workspace.ScreeningFieldSource{}, screen.Studies[0].FieldSources...)
 	if screen.SnapshotID != snapshot.ID || screen.ProtocolFingerprint != protocol ||
 		screen.SnapshotFingerprint != snapshot.Fingerprint || screen.BatchSHA256 != batchHash ||
 		!reflect.DeepEqual(screen.Studies, wantScreeningStudies) {

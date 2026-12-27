@@ -333,6 +333,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 	}
 	other.close()
 
+	preview = reviewUnsafeGroups(t, store, actor, ws.ID, reviewID)
 	// Accept the corpus.
 	accept := func(key string) (int, workspace.CorpusSnapshot, []byte) {
 		headers := headersFor(h, t)
@@ -351,7 +352,7 @@ func TestResearchCorpusHTTPJourney(t *testing.T) {
 		t.Fatalf("snapshot counts: %+v", snapshot)
 	}
 	if snapshot.ProtocolFingerprint != protocolFingerprint || snapshot.ProtocolVersion != 1 ||
-		snapshot.DedupAlgorithmVersion != "corpus-match-v1" || !strings.HasPrefix(snapshot.Fingerprint, "sha256:") {
+		snapshot.DedupAlgorithmVersion != "nexus-corpus-resolution-v1" || !strings.HasPrefix(snapshot.Fingerprint, "sha256:") {
 		t.Fatalf("snapshot binding: %+v", snapshot)
 	}
 	// Retry with the same key and with a new key returns the one snapshot.

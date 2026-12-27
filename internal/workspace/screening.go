@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -74,18 +75,28 @@ type ScreeningEvent struct {
 	CreatedAt    string   `json:"created_at"`
 }
 
+type ScreeningFieldSource struct {
+	Field         string `json:"field"`
+	SourceID      string `json:"source_id"`
+	SourceLabel   string `json:"source_label"`
+	OccurrenceRef string `json:"occurrence_ref"`
+	Position      int    `json:"position"`
+	Explicit      bool   `json:"explicit"`
+}
+
 type ScreeningStudy struct {
-	ID           string           `json:"id"`
-	Title        *string          `json:"title,omitempty"`
-	Abstract     *string          `json:"abstract,omitempty"`
-	Year         *int             `json:"year,omitempty"`
-	Authors      []string         `json:"authors"`
-	OwnHead      *ScreeningEvent  `json:"own_head,omitempty"`
-	Heads        []ScreeningEvent `json:"heads,omitempty"`
-	Events       []ScreeningEvent `json:"events,omitempty"`
-	Adjudication *ScreeningEvent  `json:"adjudication,omitempty"`
-	Conflict     bool             `json:"conflict,omitempty"`
-	Disagreement bool             `json:"disagreement,omitempty"`
+	FieldSources []ScreeningFieldSource `json:"field_sources,omitempty"`
+	ID           string                 `json:"id"`
+	Title        *string                `json:"title,omitempty"`
+	Abstract     *string                `json:"abstract,omitempty"`
+	Year         *int                   `json:"year,omitempty"`
+	Authors      []string               `json:"authors"`
+	OwnHead      *ScreeningEvent        `json:"own_head,omitempty"`
+	Heads        []ScreeningEvent       `json:"heads,omitempty"`
+	Events       []ScreeningEvent       `json:"events,omitempty"`
+	Adjudication *ScreeningEvent        `json:"adjudication,omitempty"`
+	Conflict     bool                   `json:"conflict,omitempty"`
+	Disagreement bool                   `json:"disagreement,omitempty"`
 }
 
 type ScreeningFinal struct {
@@ -340,14 +351,44 @@ type screeningQuerier interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func loadScreeningBatch(ctx context.Context, q screeningQuerier, reviewID, batchID string) (ScreeningBatch, error) {
+func loadScreeningBatch(ctx context.Context, q *sql.Tx, reviewID, batchID string) (ScreeningBatch, error) {
 	var batch ScreeningBatch
 	err := q.QueryRowContext(ctx, `SELECT id,snapshot_id,review_id,protocol_fingerprint,snapshot_fingerprint,batch_sha256,created_by,created_at FROM screening_batches WHERE id=? AND review_id=?`, batchID, reviewID).
 		Scan(&batch.ID, &batch.SnapshotID, &batch.ReviewID, &batch.ProtocolFingerprint, &batch.SnapshotFingerprint, &batch.BatchSHA256, &batch.CreatedBy, &batch.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScreeningBatch{}, ErrNotFound
 	}
-	return batch, err
+	if err != nil {
+		return ScreeningBatch{}, err
+	}
+	var raw []byte
+	var algorithm string
+	if err = q.QueryRowContext(ctx, `SELECT matching,dedup_algorithm_version FROM corpus_snapshots WHERE id=? AND review_id=?`, batch.SnapshotID, reviewID).Scan(&raw, &algorithm); err != nil {
+		return ScreeningBatch{}, err
+	}
+	var stored struct {
+		Resolution *CorpusResolutionBinding `json:"resolution"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &stored) != nil {
+		return ScreeningBatch{}, ErrUnavailable
+	}
+	if err = checkResolutionMarker(ctx, q, &CorpusSnapshot{ID: batch.SnapshotID, DedupAlgorithmVersion: algorithm, Resolution: stored.Resolution}); err != nil {
+		return ScreeningBatch{}, err
+	}
+	if stored.Resolution != nil {
+		snapshot, err := readCorpusSnapshot(ctx, q, reviewID)
+		if err != nil {
+			return ScreeningBatch{}, err
+		}
+		ids := make([]string, 0, len(snapshot.Studies))
+		for _, study := range snapshot.Studies {
+			ids = append(ids, study.ID)
+		}
+		if batch.SnapshotID != snapshot.ID || batch.SnapshotFingerprint != snapshot.Fingerprint || batch.ProtocolFingerprint != snapshot.ProtocolFingerprint || batch.BatchSHA256 != screeningBatchSHA(snapshot.ProtocolFingerprint, snapshot.Fingerprint, ids) {
+			return ScreeningBatch{}, ErrUnavailable
+		}
+	}
+	return batch, nil
 }
 
 func loadScreeningEvents(ctx context.Context, q screeningQuerier, batchID string) ([]ScreeningEvent, error) {
@@ -374,7 +415,81 @@ func loadScreeningEvents(ctx context.Context, q screeningQuerier, batchID string
 	return result, rows.Err()
 }
 
-func loadScreeningStudies(ctx context.Context, q screeningQuerier, snapshotID string) ([]ScreeningStudy, []string, error) {
+func loadScreeningStudies(ctx context.Context, q *sql.Tx, snapshotID string) ([]ScreeningStudy, []string, error) {
+	var reviewID, algorithm string
+	var raw []byte
+	if err := q.QueryRowContext(ctx, `SELECT review_id,matching,dedup_algorithm_version FROM corpus_snapshots WHERE id=?`, snapshotID).Scan(&reviewID, &raw, &algorithm); err != nil {
+		return nil, nil, err
+	}
+	var matching struct {
+		Resolution *CorpusResolutionBinding `json:"resolution"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &matching) != nil {
+		return nil, nil, ErrUnavailable
+	}
+	if err := checkResolutionMarker(ctx, q, &CorpusSnapshot{ID: snapshotID, DedupAlgorithmVersion: algorithm, Resolution: matching.Resolution}); err != nil {
+		return nil, nil, err
+	}
+	if matching.Resolution != nil {
+		snapshot, err := readCorpusSnapshot(ctx, q, reviewID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if snapshot.ID != snapshotID {
+			return nil, nil, ErrUnavailable
+		}
+		result := []ScreeningStudy{}
+		ids := []string{}
+		labels := map[string]string{}
+		for _, source := range snapshot.Resolution.Sources {
+			labels[source.ID] = source.Label
+		}
+		for _, entry := range snapshot.Studies {
+			var rep CorpusRecord
+			found := false
+			for _, record := range entry.Records {
+				if record.ID == entry.RepresentativeRecordID {
+					rep = record
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, nil, ErrUnavailable
+			}
+			study := ScreeningStudy{ID: entry.ID, Title: rep.Title, Year: rep.Year, Abstract: entry.DisplayAbstract, Authors: append([]string{}, rep.Authors...)}
+			if study.Abstract == nil {
+				study.Abstract = rep.Abstract
+			}
+			if entry.ResolvedFields != nil {
+				f := entry.ResolvedFields
+				study.Title = f.Title
+				study.Year = f.Year
+				study.Abstract = f.Abstract
+				study.Authors = append([]string{}, f.Authors...)
+				for _, field := range []string{"title", "authors", "year", "abstract", "venue", "publication_type"} {
+					ref, ok := f.Sources[field]
+					if !ok {
+						return nil, nil, ErrUnavailable
+					}
+					var sourceRecord *CorpusRecord
+					for i := range entry.Records {
+						if entry.Records[i].OccurrenceRef == ref {
+							sourceRecord = &entry.Records[i]
+							break
+						}
+					}
+					if sourceRecord == nil {
+						return nil, nil, ErrUnavailable
+					}
+					study.FieldSources = append(study.FieldSources, ScreeningFieldSource{Field: field, SourceID: sourceRecord.SourceID, SourceLabel: labels[sourceRecord.SourceID], OccurrenceRef: ref, Position: sourceRecord.Position, Explicit: containsString(f.ExplicitFields, field)})
+				}
+			}
+			result = append(result, study)
+			ids = append(ids, entry.ID)
+		}
+		return result, ids, nil
+	}
 	rows, err := q.QueryContext(ctx, `SELECT st.id,r.title,r.authors,r.year,st.display_abstract,r.abstract FROM corpus_studies st JOIN corpus_records r ON r.id=st.representative_record_id JOIN corpus_sources s ON s.id=r.source_id WHERE st.snapshot_id=? ORDER BY s.staging_seq,r.position`, snapshotID)
 	if err != nil {
 		return nil, nil, err
@@ -451,10 +566,27 @@ func (s *Store) CreateScreeningBatch(ctx context.Context, actor, workspaceID, re
 		return ScreeningBatch{}, replayErr
 	} else if found {
 		var result ScreeningBatch
-		if json.Unmarshal(stored, &result) != nil {
+		decoder := json.NewDecoder(strings.NewReader(string(stored)))
+		decoder.DisallowUnknownFields()
+		if !json.Valid(stored) || decoder.Decode(&result) != nil {
 			return ScreeningBatch{}, ErrUnavailable
 		}
-		return result, nil
+		var eventID string
+		if err = tx.QueryRowContext(ctx, `SELECT event_id FROM screening_requests WHERE actor=? AND operation='create_batch' AND request_key=?`, actor, key).Scan(&eventID); err != nil || eventID == "" || eventID != result.ID {
+			return ScreeningBatch{}, ErrUnavailable
+		}
+		if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
+			return ScreeningBatch{}, err
+		}
+		snapshot, err := readCorpusSnapshot(ctx, tx, reviewID)
+		if err != nil {
+			return ScreeningBatch{}, err
+		}
+		persisted, err := loadScreeningBatch(ctx, tx, reviewID, eventID)
+		if err != nil || persisted.SnapshotID != snapshot.ID || !reflect.DeepEqual(result, persisted) {
+			return ScreeningBatch{}, ErrUnavailable
+		}
+		return persisted, nil
 	}
 	if _, _, err = corpusReviewConfirmed(ctx, tx, reviewID); err != nil {
 		return ScreeningBatch{}, err
@@ -718,6 +850,13 @@ func (s *Store) CastVote(ctx context.Context, actor, workspaceID, reviewID, batc
 		if json.Unmarshal(stored, &result) != nil {
 			return ScreeningEvent{}, ErrUnavailable
 		}
+		batch, err := loadScreeningBatch(ctx, tx, reviewID, batchID)
+		if err != nil {
+			return ScreeningEvent{}, err
+		}
+		if err = screeningBatchStudyCheck(ctx, tx, batch, studyID); err != nil {
+			return ScreeningEvent{}, err
+		}
 		return result, nil
 	}
 	batch, err := loadScreeningBatch(ctx, tx, reviewID, batchID)
@@ -836,6 +975,13 @@ func (s *Store) Adjudicate(ctx context.Context, actor, workspaceID, reviewID, ba
 		var result ScreeningEvent
 		if json.Unmarshal(stored, &result) != nil {
 			return ScreeningEvent{}, ErrUnavailable
+		}
+		batch, err := loadScreeningBatch(ctx, tx, reviewID, batchID)
+		if err != nil {
+			return ScreeningEvent{}, err
+		}
+		if err = screeningBatchStudyCheck(ctx, tx, batch, studyID); err != nil {
+			return ScreeningEvent{}, err
 		}
 		return result, nil
 	}

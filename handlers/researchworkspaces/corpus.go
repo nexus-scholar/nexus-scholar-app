@@ -207,7 +207,7 @@ func corpusError(err error) *web.Response {
 	case errors.Is(err, workspace.ErrCorpusParser):
 		return problem(http.StatusConflict, "CORPUS_PARSER_MISMATCH", "", "This review contains sources from a different parser. Start a new review to import them.")
 	case errors.Is(err, workspace.ErrCorpusDecisionUnapplied):
-		return problem(http.StatusConflict, "CORPUS_DECISION_UNAPPLIED", "", "Recorded duplicate decisions are not yet applied to the corpus.")
+		return problem(http.StatusConflict, "CORPUS_DECISION_UNAPPLIED", "", "Review unresolved duplicate groups and overlapping decisions before accepting the corpus.")
 	case errors.Is(err, workspace.ErrCorpusAlreadyAccepted):
 		return problem(http.StatusConflict, "CORPUS_ALREADY_ACCEPTED", "", "The corpus for this review has already been accepted; staged sources are frozen.")
 	case errors.Is(err, workspace.ErrCorpusReviewNotConfirmed):

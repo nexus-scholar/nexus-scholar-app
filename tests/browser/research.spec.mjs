@@ -698,7 +698,7 @@ test('individual decisions preview and undo without changing screening groups', 
     await app.getByLabel('Reason for decision', { exact: true }).fill('Different versions');
     await button(app, 'Record decision').click();
     await expect(app.getByText('Keep separate', { exact: false }).first()).toBeVisible();
-    await expect(button(app, 'Accept corpus')).toBeDisabled();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
     await expect(app.getByText(/Proposed group: Synthetic/)).toHaveCount(2);
     await expect(app.getByLabel('Group to review')).toHaveValue('');
     await expect(app.getByLabel('Reason for decision', { exact: true })).toHaveValue('');
@@ -706,7 +706,8 @@ test('individual decisions preview and undo without changing screening groups', 
     await button(app, 'Undo decision').click();
     await app.getByLabel('Reason for undo').fill('Reconsidered version evidence');
     await button(app, 'Confirm undo').click();
-    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await expect(button(app, 'Undo decision')).toHaveCount(0);
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
     await app.getByLabel('Group to review').selectOption({ index: 1 });
     await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
     await app.getByLabel('Preferred record').selectOption({ index: 1 });
@@ -715,10 +716,6 @@ test('individual decisions preview and undo without changing screening groups', 
     await button(app, 'Record decision').click();
     await expect(app.getByText(/Preferred record: Synthetic/).first()).toBeVisible();
     await expect(app.getByText(/title: Synthetic · record 2/).first()).toBeVisible();
-    await expect(button(app, 'Accept corpus')).toBeDisabled();
-    await button(app, 'Undo decision').click();
-    await app.getByLabel('Reason for undo').fill('Undo confirmation');
-    await button(app, 'Confirm undo').click();
     await expect(button(app, 'Accept corpus')).toBeEnabled();
     await button(app, 'Accept corpus').click();
     await expect(app.getByText('Accepted', { exact: true }).first()).toBeVisible();
@@ -744,7 +741,7 @@ test('a concurrent duplicate decision discards stale editor intent', async ({ ap
         await page.getByLabel('Reason for decision', { exact: true }).fill('Original intent');
     }
     await button(other, 'Record decision').click();
-    await expect(button(other, 'Accept corpus')).toBeDisabled();
+    await expect(button(other, 'Accept corpus')).toBeEnabled();
     await button(app, 'Record decision').click();
     await expect(app.getByText(/The corpus has changed/)).toBeVisible();
     await expect(app.getByLabel('Group to review')).toHaveValue('');
@@ -812,8 +809,47 @@ test('field choices show valid values, unique source references, and conflicted 
     await app.getByLabel('Reason for decision', { exact: true }).fill('Connected group reviewed');
     await button(app, 'Record decision').click();
     await expect(app.getByText(/overlapping decisions require individual review/).first()).toBeVisible();
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
     const first = app.locator('div.text-sm').filter({ hasText: 'First group reviewed' }).last();
     await expect(first).toContainText('Preferred record: Same label');
     await expect(first).toContainText('venue: Same label');
     await expect(first).toContainText('Journal A');
+    await first.getByRole('button', { name: 'Undo decision', exact: true }).click();
+    await first.getByLabel('Reason for undo').fill('Resolve the overlap');
+    await first.getByRole('button', { name: 'Confirm undo', exact: true }).click();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await button(app, 'Accept corpus').click();
+    await expect(
+        app.getByText('10.1000/a / 10.1000/b', { exact: true }).filter({ visible: true }).first(),
+    ).toBeVisible();
+});
+
+test('reviewed field sources carry through acceptance and screening', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data =
+        'TY  - JOUR\nTI  - Preferred title\nAU  - Lee\nPY  - 2024\nAB  - First abstract\nDO  - 10.1000/a\nER  -\n' +
+        'TY  - JOUR\nTI  - Chosen title\nAU  - Chen\nPY  - 2023\nAB  - Chosen abstract\nDO  - 10.1000/a\nER  -\n';
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'records.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
+    await app.getByLabel('Group to review').selectOption({ index: 1 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
+    await app.getByLabel('Preferred record').selectOption({ index: 1 });
+    await app.getByLabel('title source (optional)').selectOption({ index: 2 });
+    await app.getByLabel('abstract source (optional)').selectOption({ index: 2 });
+    await app.getByLabel('Reason for decision', { exact: true }).fill('Reviewed the differences');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/title: Chosen title/)).toBeVisible();
+    await expect(app.getByText(/year: 2024/)).toBeVisible();
+    await expect(app.getByText(/preferred record fallback/).first()).toBeVisible();
+    await button(app, 'Accept corpus').click();
+    await expect(button(app, 'Open screening')).toBeVisible();
+    await button(app, 'Open screening').click();
+    await button(app, 'Open or resume screening').click();
+    await expect(app.getByText('Chosen title', { exact: true }).filter({ visible: true }).first()).toBeVisible();
+    await expect(app.getByText('Chosen abstract', { exact: true }).filter({ visible: true }).first()).toBeVisible();
 });
