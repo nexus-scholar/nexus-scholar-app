@@ -28,7 +28,7 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 	if len(records) < 2 {
 		return result
 	}
-	var title, author, venue, kind, doi, pmid string
+	var title, author, venue, kind, doi, pmid, pii string
 	var year int
 	allDOI := true
 	for i, r := range records {
@@ -62,6 +62,14 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 					return result
 				}
 				pmid = normalized
+			case corpus.IdentifierPII:
+				normalized := strings.ToLower(strings.TrimSpace(id.Value))
+				if normalized == "" || (pii != "" && pii != normalized) {
+					return result
+				}
+				pii = normalized
+			default:
+				return result
 			}
 		}
 		if recordDOI == "" {

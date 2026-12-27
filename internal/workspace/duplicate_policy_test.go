@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"github.com/nexus-scholar/scholar-corpus/corpus"
+	"github.com/nexus-scholar/scholar-discovery/discovery"
 	"testing"
 )
 
@@ -75,5 +76,67 @@ func TestDuplicatePolicyConflictsAndOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+func TestDuplicatePolicyPIIConflict(t *testing.T) {
+	year := 2024
+	first := corpus.Record{Title: "Study", Authors: []string{"Lee"}, Year: &year, PublicationTypes: []string{"article"}, Fields: []corpus.Field{{Tag: "JO", Value: "Journal"}}, Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: corpus.IdentifierPII, Value: "S123"}}}
+	second := first
+	second.Identifiers = []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: corpus.IdentifierPII, Value: "S456"}}
+	if got := classifyDuplicateGroup([]corpus.Record{first, second}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("conflicting PII: %+v", got)
+	}
+}
+func TestDuplicatePolicyMetadataCoverage(t *testing.T) {
+	fixtures := []struct{ name, file, raw string }{
+		{"RIS", "sample.ris", "TY  - JOUR\nTI  - Weed study\nAU  - Rossi\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/a\nER  -\n"},
+		{"NBIB", "sample.nbib", "PMID- 123\nTI  - Weed study\nFAU - Rossi\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\nAID - S123 [pii]\n\n"},
+	}
+	for _, tc := range fixtures {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := corpus.Parse(tc.file, []byte(tc.raw))
+			if err != nil || len(parsed.Records) != 1 {
+				t.Fatalf("parse: %+v %v", parsed, err)
+			}
+			r := parsed.Records[0]
+			if tc.name == "NBIB" {
+				found := false
+				for _, id := range r.Identifiers {
+					if id.Kind == corpus.IdentifierPII && id.Value == "S123" {
+						found = true
+					}
+				}
+				if !found {
+					t.Fatalf("NBIB PII missing: %+v", r.Identifiers)
+				}
+			}
+			venue, ok := duplicateVenue(r.Fields)
+			kind, hasType := duplicatePublicationType(r.PublicationTypes)
+			if !ok || venue != "journal" || !hasType || kind == "" {
+				t.Fatalf("parser evidence: fields=%+v types=%+v", r.Fields, r.PublicationTypes)
+			}
+			if got := classifyDuplicateGroup([]corpus.Record{r, r}); got.Disposition != DuplicateAutomatic {
+				t.Fatalf("parsed pair: %+v", got)
+			}
+		})
+	}
+	year := 2024
+	d := DiscoveryOccurrence{Ordinal: 0, Record: discovery.Record{Title: "Weed study", Authors: []string{"Rossi"}, Year: &year, DOI: "10.1000/a", Venue: "Journal", Type: "article"}}
+	mapped := discoveryInput(d)
+	if mapped.Title != d.Record.Title || len(mapped.PublicationTypes) != 1 {
+		t.Fatalf("mapping %+v", mapped)
+	}
+	if _, ok := duplicateVenue(mapped.Fields); ok {
+		t.Fatal("current Discovery mapping unexpectedly supplies venue fields")
+	}
+	if got := classifyDuplicateGroup([]corpus.Record{mapped, mapped}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("missing mapped venue: %+v", got)
+	}
+}
+func TestDuplicatePolicyUnsupportedIdentifierFailsClosed(t *testing.T) {
+	year := 2024
+	r := corpus.Record{Title: "Study", Authors: []string{"Lee"}, Year: &year, PublicationTypes: []string{"article"}, Fields: []corpus.Field{{Tag: "JO", Value: "Journal"}}, Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: "other", Value: "x"}}}
+	if got := classifyDuplicateGroup([]corpus.Record{r, r}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("unsupported identifier: %+v", got)
 	}
 }
