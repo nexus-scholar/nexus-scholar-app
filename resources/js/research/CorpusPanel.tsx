@@ -26,6 +26,16 @@ import type {
     Problem,
 } from './api';
 import { base, problem, request, xsrfToken } from './api';
+import { BatchDuplicateReview } from './BatchDuplicateReview';
+import type { BatchApplyInput, BatchPreview } from './BatchDuplicateReview';
+
+type BatchSummary = {
+    id: string;
+    actor: string;
+    decisions: { id: string; members: string[] }[];
+    can_undo: boolean;
+    undo_reason?: string;
+};
 
 type Props = {
     workspace: string;
@@ -161,6 +171,10 @@ export default function CorpusPanel({
     const [loading, setLoading] = useState(true);
     const [stageOpen, setStageOpen] = useState(false);
     const [decisionEditorEpoch, setDecisionEditorEpoch] = useState(0);
+    const [batchPreview, setBatchPreview] = useState<BatchPreview | null>(null);
+    const [batches, setBatches] = useState<BatchSummary[]>([]);
+    const [batchEpoch, setBatchEpoch] = useState(0);
+    const batchKey = useRef<{ body: string; value: string } | null>(null);
     const acceptKey = useRef<{ digest: string; value: string } | null>(null);
     const decisionKey = useRef<{ body: string; value: string } | null>(null);
     const hasLoaded = useRef(false);
@@ -194,6 +208,51 @@ export default function CorpusPanel({
         if (!active && hasLoaded.current) return;
         void reload();
     }, [active, reload]);
+
+    useEffect(() => {
+        let cancelled = false;
+        setBatchPreview(null);
+        setBatches([]);
+        if (!preview?.preview_digest || snapshot) return;
+        void Promise.all([
+            request<BatchPreview>(`${corpusPath}/duplicate-batches/preview`),
+            request<{ items: BatchSummary[] }>(`${corpusPath}/duplicate-batches`),
+        ])
+            .then(([next, history]) => {
+                if (!cancelled && next.preview_digest === preview.preview_digest) {
+                    setBatchPreview(next);
+                    setBatches(history.items ?? []);
+                }
+            })
+            .catch((e: Error) => {
+                if (!cancelled) setMessage(e.message);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [corpusPath, preview?.preview_digest, snapshot, batchEpoch]);
+
+    async function batchCommand(path: string, body: string) {
+        const identity = path + body;
+        if (batchKey.current?.body !== identity) batchKey.current = { body: identity, value: key() };
+        setBusy('decision');
+        setMessage('');
+        try {
+            await request(path, 'POST', body, batchKey.current.value);
+            batchKey.current = null;
+            await reload();
+            setBatchEpoch((value) => value + 1);
+        } catch (e) {
+            setMessage((e as Error).message);
+            if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') {
+                batchKey.current = null;
+                await reload();
+                setBatchEpoch((value) => value + 1);
+            }
+        } finally {
+            setBusy('');
+        }
+    }
 
     async function stage() {
         if (!file || !label.trim()) return;
@@ -401,6 +460,41 @@ export default function CorpusPanel({
                         )}
                         {!accepted && preview?.duplicate_review && (
                             <DuplicateAssessment review={preview.duplicate_review} sourceLabels={sourceLabels} />
+                        )}
+                        {!accepted && preview?.duplicate_review && batchPreview && (
+                            <BatchDuplicateReview
+                                key={batchEpoch}
+                                preview={batchPreview}
+                                records={studies.flatMap((study) => study.records)}
+                                evidence={
+                                    new Map(
+                                        preview.duplicate_review.occurrences.map((item) => [
+                                            item.ref,
+                                            item.available_fields ?? {},
+                                        ]),
+                                    )
+                                }
+                                sourceLabels={sourceLabels}
+                                disabled={disabled || busy !== ''}
+                                onApply={(input: BatchApplyInput) =>
+                                    batchCommand(`${corpusPath}/duplicate-batches`, JSON.stringify(input))
+                                }
+                            />
+                        )}
+                        {!accepted && preview && batches.length > 0 && (
+                            <BatchHistory
+                                key={`${preview.preview_digest}/${batchEpoch}`}
+                                batches={batches}
+                                records={studies.flatMap((study) => study.records)}
+                                sourceLabels={sourceLabels}
+                                disabled={disabled || busy !== ''}
+                                onUndo={(id, rationale) =>
+                                    void batchCommand(
+                                        `${corpusPath}/duplicate-batches/${encodeURIComponent(id)}/undo`,
+                                        JSON.stringify({ preview_digest: preview.preview_digest, rationale }),
+                                    )
+                                }
+                            />
                         )}
                         {!accepted && preview?.decision_resolution && preview.duplicate_review && (
                             <DecisionPreview
@@ -1535,6 +1629,90 @@ function CandidateReview({
                         </button>
                     </div>
                 )}
+            </CardContent>
+        </Card>
+    );
+}
+
+function BatchHistory({
+    batches,
+    records,
+    sourceLabels,
+    disabled,
+    onUndo,
+}: {
+    batches: BatchSummary[];
+    records: CorpusRecord[];
+    sourceLabels: Map<string, string>;
+    disabled: boolean;
+    onUndo: (id: string, rationale: string) => void;
+}) {
+    const [rationale, setRationale] = useState<Record<string, string>>({});
+    const byRef = new Map(records.map((record) => [record.occurrence_ref, record]));
+    const label = (ref: string) => {
+        const record = byRef.get(ref);
+        return record
+            ? `${sourceLabels.get(record.source_id) ?? 'Source'} · record ${record.position} · ${record.title || '(no title)'} · source ${record.source_id}`
+            : `Unavailable record · ${ref}`;
+    };
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle role="heading" aria-level={3}>
+                    Batch decision history
+                </CardTitle>
+                <CardDescription>
+                    Undo a whole batch before acceptance. If a decision was changed separately, review and undo those
+                    decisions individually.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+                {batches.map((batch) => (
+                    <div key={batch.id} className="rounded border p-3">
+                        <p>
+                            Batch {batch.id} · {batch.decisions.length} groups · {batch.actor}
+                        </p>
+                        <ul className="list-disc pl-5">
+                            {batch.decisions.map((decision) => (
+                                <li key={decision.id}>{decision.members.map(label).join('; ')}</li>
+                            ))}
+                        </ul>
+                        {batch.can_undo ? (
+                            <>
+                                <label>
+                                    Reason for undo
+                                    <Input
+                                        value={rationale[batch.id] ?? ''}
+                                        disabled={disabled}
+                                        onChange={(event) =>
+                                            setRationale((previous) => ({
+                                                ...previous,
+                                                [batch.id]: event.target.value,
+                                            }))
+                                        }
+                                    />
+                                </label>
+                                {Array.from((rationale[batch.id] ?? '').trim()).length > 1000 && (
+                                    <p>Reason must be at most 1,000 characters.</p>
+                                )}
+                                <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={
+                                        disabled ||
+                                        !(rationale[batch.id] ?? '').trim() ||
+                                        Array.from((rationale[batch.id] ?? '').trim()).length > 1000
+                                    }
+                                    onClick={() => onUndo(batch.id, rationale[batch.id].trim())}
+                                >
+                                    Undo batch
+                                </Button>
+                            </>
+                        ) : (
+                            <p>{batch.undo_reason}</p>
+                        )}
+                    </div>
+                ))}
             </CardContent>
         </Card>
     );

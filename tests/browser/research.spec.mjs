@@ -481,7 +481,9 @@ test('possible duplicates stay separate before acceptance', async ({ app }) => {
     await expect(app.getByText('Duplicate review assessment')).toBeVisible();
     await expect(app.getByText(/Connected possible duplicates 1 · individual review/)).toBeVisible();
     await app.getByText(/Connected possible duplicates 1 · individual review/).click();
-    await expect(app.getByText('missing or conflicting title, year, venue or publication type')).toBeVisible();
+    await expect(
+        app.getByText('missing or conflicting title, year, venue or publication type', { exact: true }),
+    ).toBeVisible();
     await app.getByText('Possible pair 1').click();
     await expect(app.getByText('Match evidence')).toBeVisible();
     await expect(app.getByText('Candidates · record 1').first()).toBeVisible();
@@ -558,7 +560,7 @@ test('a conflicting DOI group shows an advisory review reason', async ({ app }) 
     await button(app, 'Stage source').click();
     await expect(app.getByText(/Proposed group 1 · individual review/)).toBeVisible();
     await app.getByText(/Proposed group 1 · individual review/).click();
-    await expect(app.getByText('publication years differ across records')).toBeVisible();
+    await expect(app.getByText('publication years differ across records', { exact: true })).toBeVisible();
     await expect(app.getByText('Synthetic · record 1', { exact: true })).toBeVisible();
     await expect(app.getByText(/Advisory only/)).toBeVisible();
 });
@@ -577,7 +579,9 @@ test('source diagnostics remain visible in duplicate assessment', async ({ app }
     await button(app, 'Stage source').click();
     await expect(app.getByText('Warnings has 1 source-level diagnostic. See Sources for details.')).toBeVisible();
     await app.getByText(/Proposed group 1 · individual review/).click();
-    await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
+    await expect(
+        app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review', { exact: true }),
+    ).toBeVisible();
 });
 test('advisory review retains source warnings and identifier conflicts together', async ({ app }) => {
     const ids = await app.evaluate(seedReview, { intent });
