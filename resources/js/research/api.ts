@@ -236,6 +236,7 @@ export type DuplicateReviewGroup = {
 export type DuplicateReviewPreview = {
     rule_version: string;
     candidate_list_incomplete: boolean;
+    source_diagnostics: { source_id: string; diagnostics: unknown[] }[];
     occurrences: {
         ref: string;
         source_id: string;

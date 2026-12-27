@@ -2,7 +2,10 @@ package feature_test
 
 import (
 	"app/internal/workspace"
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -263,5 +266,69 @@ func TestCorpusPreviewTruncatedAssessmentIsConservative(t *testing.T) {
 	component := preview.DuplicateReview.CandidateComponents[0]
 	if len(component.Members) != 143 || component.Disposition != workspace.DuplicateIndividualReview || component.Reason != "candidate list truncated; connected evidence is incomplete" {
 		t.Fatalf("component %+v", component)
+	}
+}
+func TestCorpusSourceDiagnosticsAreSerializedOnce(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "source-warnings", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "source-warnings")
+	var data strings.Builder
+	data.WriteString(strings.Repeat("ER  -\n", 300))
+	for i := 0; i < 300; i++ {
+		doi := fmt.Sprintf("10.1000/item%d", i)
+		if i == 1 {
+			doi = "10.1000/item0"
+		}
+		fmt.Fprintf(&data, "TY  - JOUR\nTI  - Study %d\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - %s\nER  -\n", i, doi)
+	}
+	staged, err := store.StageSource(ctx, actor, ws.ID, review, "stage", "Warnings", "warnings.ris", []byte(data.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewData := preview.DuplicateReview
+	if len(reviewData.SourceDiagnostics) != 1 || reviewData.SourceDiagnostics[0].SourceID != staged.ID || len(reviewData.SourceDiagnostics[0].Diagnostics) != 300 {
+		t.Fatalf("source diagnostics: %+v", reviewData.SourceDiagnostics)
+	}
+	for _, item := range reviewData.Occurrences {
+		if len(item.Diagnostics) != 0 {
+			t.Fatalf("source warning repeated on occurrence: %+v", item)
+		}
+	}
+	if len(reviewData.Groups) != 1 || reviewData.Groups[0].Disposition != workspace.DuplicateIndividualReview || !strings.Contains(reviewData.Groups[0].Reason, "source diagnostic") {
+		t.Fatalf("classification: %+v", reviewData.Groups)
+	}
+	raw, err := json.Marshal(reviewData)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := bytes.Count(raw, []byte("IMPORT_UNEXPECTED_END")); count != 301 {
+		t.Fatalf("warnings repeated %d times", count)
+	}
+	full, err := json.Marshal(preview)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("300 source warnings, 300 occurrences, assessment bytes=%d, full preview bytes=%d", len(raw), len(full))
+	if len(full) > 1000000 {
+		t.Fatalf("unexpected full preview size %d bytes", len(full))
+	}
+	if len(raw) > 1000000 {
+		t.Fatalf("unexpected preview size %d bytes", len(raw))
 	}
 }

@@ -1126,11 +1126,17 @@ function DuplicateAssessment({
             <CardHeader>
                 <CardTitle>Duplicate review assessment</CardTitle>
                 <CardDescription>
-                    Advisory only. Accepting the corpus still uses the groups shown above. These assessments do not
-                    change membership or resolve possible duplicates.
+                    Advisory only. Accepting the corpus still uses the groups in the Studies list. These assessments
+                    do not change membership or resolve possible duplicates.
                 </CardDescription>
             </CardHeader>
             <CardContent>
+                {review.source_diagnostics.map((source) => (
+                    <p key={source.source_id}>
+                        {sourceLabels.get(source.source_id) ?? 'Unknown source'} has {source.diagnostics.length}{' '}
+                        source-level diagnostic{source.diagnostics.length === 1 ? '' : 's'}. See Sources for details.
+                    </p>
+                ))}
                 {review.candidate_list_incomplete && (
                     <p role="alert">The candidate list is incomplete; assessments require individual review.</p>
                 )}

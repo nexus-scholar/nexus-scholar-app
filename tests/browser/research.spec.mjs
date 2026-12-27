@@ -557,3 +557,20 @@ test('a conflicting DOI group shows an advisory review reason', async ({ app }) 
     await expect(app.getByText('Synthetic · record 1')).toBeVisible();
     await expect(app.getByText(/Advisory only/)).toBeVisible();
 });
+
+test('source diagnostics remain visible in duplicate assessment', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
+    await app.getByLabel('Source label').fill('Warnings');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'warnings.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('ER  -\n' + record + record),
+    });
+    await button(app, 'Stage source').click();
+    await expect(app.getByText('Warnings has 1 source-level diagnostic. See Sources for details.')).toBeVisible();
+    await app.getByText(/Proposed group 1 · individual review/).click();
+    await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
+});

@@ -15,9 +15,15 @@ import (
 type DuplicateReviewPreview struct {
 	RuleVersion             string                        `json:"rule_version"`
 	CandidateListIncomplete bool                          `json:"candidate_list_incomplete"`
+	SourceDiagnostics       []DuplicateSourceDiagnostics  `json:"source_diagnostics"`
 	Occurrences             []DuplicateOccurrenceEvidence `json:"occurrences"`
 	Groups                  []DuplicateReviewGroup        `json:"groups"`
 	CandidateComponents     []DuplicateReviewGroup        `json:"candidate_components"`
+}
+
+type DuplicateSourceDiagnostics struct {
+	SourceID    string              `json:"source_id"`
+	Diagnostics []corpus.Diagnostic `json:"diagnostics"`
 }
 
 type DuplicateOccurrenceEvidence struct {
@@ -49,6 +55,7 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		raw                    []byte
 	}
 	sources := map[string]source{}
+	sourceOrder := []string{}
 	for sourceRows.Next() {
 		var id string
 		var s source
@@ -59,6 +66,7 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			return nil, ErrUnavailable
 		}
 		sources[id] = s
+		sourceOrder = append(sourceOrder, id)
 	}
 	if err := sourceRows.Err(); err != nil {
 		return nil, err
@@ -102,6 +110,12 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		parsed[id] = input
 	}
 	result := &DuplicateReviewPreview{RuleVersion: duplicatePolicyVersion, CandidateListIncomplete: preview.CandidatesTruncated, Occurrences: []DuplicateOccurrenceEvidence{}, Groups: []DuplicateReviewGroup{}, CandidateComponents: []DuplicateReviewGroup{}}
+	result.SourceDiagnostics = []DuplicateSourceDiagnostics{}
+	for _, id := range sourceOrder {
+		if diagnostics := parsed[id].diagnostics[0]; len(diagnostics) > 0 {
+			result.SourceDiagnostics = append(result.SourceDiagnostics, DuplicateSourceDiagnostics{SourceID: id, Diagnostics: diagnostics})
+		}
+	}
 	byRef := map[string]DuplicateOccurrenceEvidence{}
 	seen := map[string]int{}
 	for _, row := range rows {
@@ -126,7 +140,6 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		if len(input.discovery) > 0 {
 			item.Discovery = &input.discovery[row.record.Position-1]
 		}
-		item.Diagnostics = append(item.Diagnostics, input.diagnostics[0]...)
 		item.Diagnostics = append(item.Diagnostics, input.diagnostics[r.Position]...)
 		result.Occurrences = append(result.Occurrences, item)
 		byRef[item.Ref] = item
@@ -144,6 +157,9 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			e, ok := byRef[ref]
 			if !ok {
 				return DuplicateReviewGroup{members, DuplicateIndividualReview, "missing source evidence"}
+			}
+			if diagnostics := parsed[e.SourceID].diagnostics[0]; len(diagnostics) > 0 {
+				return DuplicateReviewGroup{members, DuplicateIndividualReview, "source diagnostic " + diagnostics[0].Code + " requires individual review"}
 			}
 			if len(e.Diagnostics) > 0 {
 				return DuplicateReviewGroup{members, DuplicateIndividualReview, "source diagnostic " + e.Diagnostics[0].Code + " requires individual review"}
