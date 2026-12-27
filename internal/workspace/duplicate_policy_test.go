@@ -3,6 +3,7 @@ package workspace
 import (
 	"github.com/nexus-scholar/scholar-corpus/corpus"
 	"github.com/nexus-scholar/scholar-discovery/discovery"
+	"strings"
 	"testing"
 )
 
@@ -138,5 +139,71 @@ func TestDuplicatePolicyUnsupportedIdentifierFailsClosed(t *testing.T) {
 	r := corpus.Record{Title: "Study", Authors: []string{"Lee"}, Year: &year, PublicationTypes: []string{"article"}, Fields: []corpus.Field{{Tag: "JO", Value: "Journal"}}, Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: "other", Value: "x"}}}
 	if got := classifyDuplicateGroup([]corpus.Record{r, r}); got.Disposition != DuplicateIndividualReview {
 		t.Fatalf("unsupported identifier: %+v", got)
+	}
+}
+func TestDuplicatePolicyParsedContradictions(t *testing.T) {
+	clean := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/a\nER  -\n"
+	for _, tc := range []struct{ name, extra string }{{"year", "PY  - 2025\n"}, {"title", "T1  - Different title\n"}, {"alternate year", "Y1  - 2025\n"}, {"abstract", "AB  - First\nAB  - Different\n"}, {"author lists", "A1  - Other\n"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, err := corpus.Parse("clean.ris", []byte(clean))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := corpus.Parse("conflict.ris", []byte(strings.Replace(clean, "ER  -", tc.extra+"ER  -", 1)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := classifyDuplicateGroup([]corpus.Record{a.Records[0], b.Records[0]}); got.Disposition != DuplicateIndividualReview {
+				t.Fatalf("contradictory fields: %+v; diagnostics %+v", got, b.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestDuplicatePolicyPMIDNormalization(t *testing.T) {
+	year := 2024
+	a := corpus.Record{Title: "Study", Authors: []string{"Lee"}, Year: &year, PublicationTypes: []string{"article"}, Fields: []corpus.Field{{Tag: "JO", Value: "Journal"}}, Identifiers: []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: corpus.IdentifierPMID, Value: "00123"}}}
+	b := a
+	b.Identifiers = []corpus.Identifier{{Kind: corpus.IdentifierDOI, Value: "10.1000/a"}, {Kind: corpus.IdentifierPMID, Value: "123"}}
+	if got := classifyDuplicateGroup([]corpus.Record{a, b}); got.Disposition != DuplicateAutomatic {
+		t.Fatalf("equivalent PMID: %+v", got)
+	}
+	b.Identifiers[1].Value = "000"
+	if got := classifyDuplicateGroup([]corpus.Record{a, b}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("zero PMID: %+v", got)
+	}
+}
+func TestDuplicatePolicyParsedNBIBContradictions(t *testing.T) {
+	clean := "PMID- 000123\nTI  - Study\nFAU - Lee\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n"
+	for _, extra := range []string{"TI  - Different\n", "DP  - 2025\n", "FAU - Other\n"} {
+		a, err := corpus.Parse("clean.nbib", []byte(clean))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := corpus.Parse("conflict.nbib", []byte(strings.Replace(clean, "JT  -", extra+"JT  -", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := classifyDuplicateGroup([]corpus.Record{a.Records[0], b.Records[0]}); got.Disposition != DuplicateIndividualReview {
+			t.Fatalf("extra %q: %+v", extra, got)
+		}
+	}
+}
+func TestDuplicatePolicyRejectsProjectionMismatch(t *testing.T) {
+	parsed, err := corpus.Parse("sample.ris", []byte("TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nAB  - Text\nDO  - 10.1000/a\nER  -\n"))
+	if err != nil || len(parsed.Records) != 1 {
+		t.Fatal(err)
+	}
+	original := parsed.Records[0]
+	year := 2025
+	changed := original
+	changed.Year = &year
+	if got := classifyDuplicateGroup([]corpus.Record{changed, changed}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("year projection: %+v", got)
+	}
+	changed = original
+	changed.Abstract = "Different"
+	if got := classifyDuplicateGroup([]corpus.Record{changed, changed}); got.Disposition != DuplicateIndividualReview {
+		t.Fatalf("abstract projection: %+v", got)
 	}
 }
