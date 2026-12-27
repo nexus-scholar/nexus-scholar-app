@@ -13,6 +13,7 @@ import (
 )
 
 var (
+	ErrCorpusDecisionUnapplied  = errors.New("duplicate decisions have not been applied")
 	ErrCorpusAlreadyAccepted    = errors.New("corpus already accepted for this review")
 	ErrCorpusReviewNotConfirmed = errors.New("review has no confirmed protocol")
 	ErrCorpusNotAccepted        = errors.New("corpus has not been accepted for this review")
@@ -725,6 +726,7 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return CorpusSnapshot{}, err
 	}
+
 	protocol, err := readProtocol(ctx, tx, workspaceID, reviewID)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
@@ -749,6 +751,20 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if preview.PreviewDigest != previewDigest {
 		return CorpusSnapshot{}, ErrCorpusPreviewStale
 	}
+	decisions, err := readDuplicateDecisions(ctx, tx, reviewID)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	states, err := duplicateDecisionStates(decisions)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	for _, state := range states {
+		if len(state.Active) > 0 {
+			return CorpusSnapshot{}, ErrCorpusDecisionUnapplied
+		}
+	}
+
 	existing, existingErr := readCorpusSnapshot(ctx, tx, reviewID)
 	if existingErr == nil {
 		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion || existing.Fingerprint != fingerprint {
