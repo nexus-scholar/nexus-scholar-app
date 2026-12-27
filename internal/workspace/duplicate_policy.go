@@ -28,6 +28,7 @@ type duplicateAssessment struct {
 func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 	result := duplicateAssessment{Disposition: DuplicateIndividualReview, RuleVersion: duplicatePolicyVersion, Reason: "insufficient or conflicting evidence"}
 	if len(records) < 2 {
+		result.Reason = "fewer than two records"
 		return result
 	}
 	var title, author, venue, kind, doi, pmid, pii string
@@ -35,45 +36,68 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 	var year int
 	allDOI := true
 	for i, r := range records {
-		if !duplicateFieldsConsistent(r) {
+		if reason := duplicateFieldConflict(r); reason != "" {
+			result.Reason = reason
 			return result
 		}
 		name := foldDuplicateValue(r.Title)
 		if len(r.Authors) == 0 || r.Year == nil {
+			result.Reason = "missing author or year"
 			return result
 		}
 		first := foldDuplicateValue(r.Authors[0])
 		if i == 0 {
 			authors = append([]string(nil), r.Authors...)
 		} else if len(authors) != len(r.Authors) {
+			result.Reason = "different author lists"
 			return result
 		}
 		for j := range authors {
 			if foldDuplicateValue(authors[j]) != foldDuplicateValue(r.Authors[j]) {
+				result.Reason = "different author lists"
 				return result
 			}
 		}
 		journal, ok := duplicateVenue(r.Fields)
 		publication, validType := duplicatePublicationType(r.PublicationTypes)
 		if name == "" || first == "" || !ok || !validType || *r.Year < 1 || *r.Year > 9999 {
+			result.Reason = "missing or conflicting title, year, venue or publication type"
 			return result
 		}
 		if i == 0 {
 			title, author, venue, kind, year = name, first, journal, publication, *r.Year
-		} else if title != name || author != first || venue != journal || kind != publication || year != *r.Year {
-			return result
+		} else {
+			switch {
+			case title != name:
+				result.Reason = "titles differ across records"
+			case author != first:
+				result.Reason = "first authors differ across records"
+			case year != *r.Year:
+				result.Reason = "publication years differ across records"
+			case venue != journal:
+				result.Reason = "venues differ across records"
+			case kind != publication:
+				result.Reason = "publication types differ across records"
+			default:
+				break
+			}
+			if title != name || author != first || venue != journal || kind != publication || year != *r.Year {
+				return result
+			}
 		}
 		recordDOI := ""
 		for _, id := range r.Identifiers {
 			switch id.Kind {
 			case corpus.IdentifierDOI:
 				normalized := corpus.NormalizeDOI(id.Value)
+				result.Reason = "invalid or conflicting DOI"
 				if normalized == "" || (recordDOI != "" && recordDOI != normalized) || (doi != "" && doi != normalized) {
 					return result
 				}
 				recordDOI, doi = normalized, normalized
 			case corpus.IdentifierPMID:
 				normalized := strings.TrimSpace(id.Value)
+				result.Reason = "invalid or conflicting PMID"
 				if normalized == "" || strings.Trim(normalized, "0123456789") != "" {
 					return result
 				}
@@ -84,11 +108,13 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 				pmid = normalized
 			case corpus.IdentifierPII:
 				normalized := strings.ToLower(strings.TrimSpace(id.Value))
+				result.Reason = "invalid or conflicting PII"
 				if normalized == "" || (pii != "" && pii != normalized) {
 					return result
 				}
 				pii = normalized
 			default:
+				result.Reason = "unsupported identifier kind"
 				return result
 			}
 		}
@@ -146,7 +172,7 @@ var duplicateYearPattern = regexp.MustCompile("(?:^|[^0-9])([0-9]{4})(?:[^0-9]|$
 // Check every preserved scalar field, including alternatives discarded by the
 // parser projection. Strict equality is conservative for differently formatted
 // but potentially equivalent values.
-func duplicateFieldsConsistent(record corpus.Record) bool {
+func duplicateFieldConflict(record corpus.Record) string {
 	scalars := map[string]string{}
 	authorLists := map[string][]string{}
 	for _, field := range record.Fields {
@@ -170,7 +196,7 @@ func duplicateFieldsConsistent(record corpus.Record) bool {
 			continue
 		}
 		if previous := scalars[group]; previous != "" && previous != value {
-			return false
+			return "conflicting source " + group + " fields"
 		}
 		scalars[group] = value
 	}
@@ -181,33 +207,33 @@ func duplicateFieldsConsistent(record corpus.Record) bool {
 			continue
 		}
 		if len(authors) != len(list) {
-			return false
+			return "source author lists differ"
 		}
 		for i := range authors {
 			if authors[i] != list[i] {
-				return false
+				return "source author lists differ"
 			}
 		}
 	}
 	if value := scalars["year"]; value != "" {
 		match := duplicateYearPattern.FindStringSubmatch(value)
 		if len(match) != 2 || record.Year == nil || match[1] != strconv.Itoa(*record.Year) {
-			return false
+			return "source year differs from parsed year"
 		}
 	}
 	if value := scalars["abstract"]; value != "" && value != foldDuplicateValue(record.Abstract) {
-		return false
+		return "source abstract differs from parsed abstract"
 	}
 	if title := scalars["title"]; title != "" && title != foldDuplicateValue(record.Title) {
-		return false
+		return "source title differs from parsed title"
 	}
 	if len(authors) > 0 && (len(record.Authors) != len(authors)) {
-		return false
+		return "source authors differ from parsed authors"
 	}
 	for i := range authors {
 		if foldDuplicateValue(record.Authors[i]) != authors[i] {
-			return false
+			return "source authors differ from parsed authors"
 		}
 	}
-	return true
+	return ""
 }

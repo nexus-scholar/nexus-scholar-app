@@ -81,6 +81,7 @@ type CorpusStudy struct {
 }
 
 type CorpusPreview struct {
+	DuplicateReview *DuplicateReviewPreview `json:"duplicate_review,omitempty"`
 	CorpusMatching
 	PreviewDigest string        `json:"preview_digest"`
 	RecordCount   int           `json:"record_count"`
@@ -544,6 +545,10 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 		return CorpusPreview{}, err
 	}
 	preview, _, err := matchCorpus(ctx, tx, reviewID, protocol, rows)
+	if err != nil {
+		return CorpusPreview{}, err
+	}
+	preview.DuplicateReview, err = assessPreview(ctx, tx, reviewID, rows, preview)
 	if err != nil {
 		return CorpusPreview{}, err
 	}
