@@ -8,7 +8,7 @@ import (
 	"github.com/nexus-scholar/scholar-corpus/corpus"
 )
 
-// Optional, verified public examples. See docs/duplicate-resolution-measurement.md.
+// Optional public examples. Verify each input digest before comparing the preview.
 func TestDuplicateReviewPublicImports(t *testing.T) {
 	root := os.Getenv("NEXUS_PUBLIC_CORPUS_SAMPLES")
 	if root == "" {

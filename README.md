@@ -40,7 +40,7 @@ Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexu
 
 Discovery staging freezes the ordered normalized records as JSON. Each occurrence carries its run ID, zero-based ordinal and complete Discovery record, including provider metadata and open-access status. Synthetic provider IDs identify content only. Discovery duplicate hints do not determine study membership. Uploaded RIS and NBIB exports retain their original bytes.
 
-The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate screening studies. The limit of 10,000 applies only to suggestions. The current UI does not display the candidate list.
+The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate screening studies. The limit of 10,000 applies only to suggestions. Before acceptance, inspect possible duplicates, source records and identifier conflicts in the preview. The assessment is advisory. It does not change study membership or screening decisions.
 
 Use a fresh workspace for this version. Workspace schema 13 adds a distinct Discovery source format. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
 
@@ -64,12 +64,7 @@ npm.cmd run test:browser
 npm.cmd run test:regression
 ~~~
 
-Playwright Test builds the app, starts its own loopback server and uses a fresh database and browser context for each journey. Vitest runs the separate React regression checks. See [browser checks and their limits](docs/m2-3-1-browser-checks.md). Run `npm.cmd run check` separately to inspect formatting and lint findings. Existing formatting differences remain outside CI.
-
-- [Local runbook](docs/NEXUS.md)
-- [Protocol compiler and approval flow](docs/INCEPTION.md)
-- [Product specification and release scope](docs/go-rewrite/production/README.md)
-- [Documentation index](docs/README.md)
+Playwright Test builds the app, starts its own loopback server and uses a fresh database and browser context for each journey. Vitest runs the separate React regression checks. Run `npm.cmd run check` separately to inspect formatting and lint findings. Existing formatting differences remain outside CI.
 
 ## License
 
