@@ -35,6 +35,28 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if err != nil || event.ID != replay.ID {
 		t.Fatalf("replay %v", err)
 	}
+	db, err := s.draftDB(ctx, actor, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var original []byte
+	if err = db.QueryRowContext(ctx, `SELECT response FROM corpus_requests WHERE actor=? AND operation='duplicate_decision' AND request_key=?`, actor, "decision").Scan(&original); err != nil {
+		t.Fatal(err)
+	}
+	for _, response := range []string{`{}`, strings.Replace(string(original), "Same work", "Altered rationale", 1)} {
+		if _, err = db.ExecContext(ctx, `UPDATE corpus_requests SET response=? WHERE actor=? AND operation='duplicate_decision' AND request_key=?`, response, actor, "decision"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", input); !errors.Is(err, ErrUnavailable) {
+			t.Fatalf("tampered receipt accepted: %v", err)
+		}
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE corpus_requests SET response=? WHERE actor=? AND operation='duplicate_decision' AND request_key=?`, original, actor, "decision"); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
 	altered := input
 	altered.Rationale = "Changed"
 	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", altered); !errors.Is(err, ErrConflict) {
@@ -84,6 +106,10 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	secondUndo, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo-previous", undo)
 	if err != nil || secondUndo.UndoDecisionID != event.ID {
 		t.Fatalf("undo prior decision: %+v %v", secondUndo, err)
+	}
+	historical, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", input)
+	if err != nil || historical.ID != event.ID {
+		t.Fatalf("historical retry after undo: %+v %v", historical, err)
 	}
 	history, err = s.ListDuplicateDecisions(ctx, actor, w.ID, receipt.ReviewID)
 	if err != nil || len(history) != 4 {
@@ -213,5 +239,57 @@ func TestDuplicateDecisionRetainsConflictingEvidence(t *testing.T) {
 	}
 	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", before.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
 		t.Fatalf("unapplied confirm accepted: %v", err)
+	}
+}
+
+func TestDuplicateDecisionUndoRetainsHistoricalConflictEvidence(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	p, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := s.ConfirmDraft(ctx, actor, w.ID, d.ID, "confirm", p.ID, p.Fingerprint, p.RequiredAcknowledgments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	a := record("DO  - 10.1000/a\n")
+	if _, err = s.StageSource(ctx, actor, w.ID, receipt.ReviewID, "stage", "Synthetic", "a.ris", []byte(a+a+record("")+record("DO  - 10.1000/b\n"))); err != nil {
+		t.Fatal(err)
+	}
+	old, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := old.DuplicateReview.Groups[0]
+	decision, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", DuplicateDecisionInput{PreviewDigest: old.PreviewDigest, Members: group.Members, Action: "keep_separate", Rationale: "conflicting component"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Connected == nil || len(decision.Sources) != 4 {
+		t.Fatalf("fixture missing conflict evidence: %+v", decision)
+	}
+	if _, err = s.StageSource(ctx, actor, w.ID, receipt.ReviewID, "stage-more", "More", "b.ris", []byte(a)); err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo", DuplicateDecisionInput{PreviewDigest: current.PreviewDigest, Members: decision.Members, Action: "undo", SupersedesID: decision.ID, Rationale: "proposal changed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if undo.PriorDecisionID != decision.ID || undo.PriorPreviewDigest != old.PreviewDigest || undo.PreviewDigest != current.PreviewDigest || undo.Group.Reason != "" {
+		t.Fatalf("history and current preview conflated: %+v", undo)
+	}
+	history, err := s.ListDuplicateDecisions(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(history) != 2 || history[0].ID != decision.ID || history[0].PreviewDigest != old.PreviewDigest || history[0].Connected == nil || len(history[0].Connected.IdentifierConflicts) != 1 || len(history[0].Sources) != 4 || history[0].Sources[3].Ref != decision.Sources[3].Ref {
+		t.Fatalf("historical evidence lost: %+v", history)
 	}
 }

@@ -23,6 +23,8 @@ type DuplicateDecisionInput struct {
 }
 
 type DuplicateDecision struct {
+	PriorDecisionID     string                         `json:"prior_decision_id,omitempty"`
+	PriorPreviewDigest  string                         `json:"prior_preview_digest,omitempty"`
 	UndoDecisionID      string                         `json:"undo_decision_id,omitempty"`
 	ProtocolFingerprint string                         `json:"protocol_fingerprint"`
 	ParserVersion       string                         `json:"parser_version"`
@@ -74,6 +76,9 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 		if ref == "" || (i > 0 && ref == input.Members[i-1]) {
 			return DuplicateDecision{}, &CorpusInvalid{Field: "members", Message: "references must be unique"}
 		}
+	}
+	if len(input.FieldSources) == 0 {
+		input.FieldSources = nil
 	}
 	input.Rationale = strings.TrimSpace(input.Rationale)
 	if input.Rationale == "" || !utf8.ValidString(input.Rationale) || utf8.RuneCountInString(input.Rationale) > 1000 {
@@ -131,10 +136,28 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 			return DuplicateDecision{}, ErrConflict
 		}
 		var event DuplicateDecision
-		if json.Unmarshal(stored, &event) != nil {
+		decoder := json.NewDecoder(strings.NewReader(string(stored)))
+		decoder.DisallowUnknownFields()
+		if !json.Valid(stored) || decoder.Decode(&event) != nil || event.ID == "" || event.Actor != actor || event.ReviewID != reviewID || !reflect.DeepEqual(event.DuplicateDecisionInput, input) {
 			return DuplicateDecision{}, ErrUnavailable
 		}
-		return event, nil
+		history, err := readDuplicateDecisions(ctx, tx, reviewID)
+		if err != nil {
+			return DuplicateDecision{}, err
+		}
+		var audited *DuplicateDecision
+		for i := range history {
+			if history[i].ID == event.ID {
+				if audited != nil || !reflect.DeepEqual(history[i], event) {
+					return DuplicateDecision{}, ErrUnavailable
+				}
+				audited = &history[i]
+			}
+		}
+		if audited == nil {
+			return DuplicateDecision{}, ErrUnavailable
+		}
+		return *audited, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return DuplicateDecision{}, err
@@ -177,12 +200,14 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 			break
 		}
 	}
+	historicalGroup := false
 	if group == nil && input.Action == "undo" {
 		for i := len(history) - 1; i >= 0; i-- {
 			if history[i].ID == input.SupersedesID && reflect.DeepEqual(history[i].Members, input.Members) {
 				copy := history[i].Group
 				copy.ConnectedComponent = nil
 				group = &copy
+				historicalGroup = true
 				break
 			}
 		}
@@ -211,6 +236,21 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 		return DuplicateDecision{}, err
 	}
 	event := DuplicateDecision{UndoDecisionID: undoID, ProtocolFingerprint: protocol, ParserVersion: corpusParserVersion, ID: id, ReviewID: reviewID, Actor: actor, Timestamp: time.Now().UTC().Format(time.RFC3339Nano), RuleVersion: assessment.RuleVersion, Group: *group, DuplicateDecisionInput: input, Sources: []DuplicateDecisionSource{}, SourceDiagnostics: []DuplicateDecisionDiagnostics{}}
+	if undoID != "" {
+		for _, previous := range history {
+			if previous.ID == undoID {
+				event.PriorDecisionID = previous.ID
+				event.PriorPreviewDigest = previous.PreviewDigest
+				break
+			}
+		}
+		if event.PriorDecisionID == "" {
+			return DuplicateDecision{}, ErrUnavailable
+		}
+	}
+	if historicalGroup {
+		event.Group = DuplicateReviewGroup{}
+	}
 	relevant := append([]string(nil), input.Members...)
 	relevantRefs := map[string]bool{}
 	for _, ref := range relevant {
