@@ -90,9 +90,6 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 		}
 		return p.PreviewDigest
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "blocked", currentDigest()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
-		t.Fatalf("unapplied decision allowed acceptance: %v", err)
-	}
 	bad := input
 	bad.PreviewDigest = currentDigest()
 	bad.SupersedesID = event.ID
@@ -124,9 +121,6 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	}
 	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo-again", undo); err == nil {
 		t.Fatal("stale undo allowed")
-	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "still-blocked", currentDigest()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
-		t.Fatalf("undo failed to restore earlier decision: %v", err)
 	}
 	undo.PreviewDigest = currentDigest()
 	undo.SupersedesID = reverted.ID
@@ -273,14 +267,13 @@ func TestDuplicateDecisionRetainsConflictingEvidence(t *testing.T) {
 	if event.Group.Disposition != DuplicateIndividualReview || len(event.Group.IdentifierConflicts) != 1 || len(event.Group.IdentifierConflicts[0].Values) != 2 || len(event.Sources) != 3 || event.ProtocolFingerprint != receipt.Fingerprint || event.ParserVersion != corpusParserVersion {
 		t.Fatalf("evidence: %+v", event)
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", func() string {
-		p, e := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
-		if e != nil {
-			t.Fatal(e)
-		}
-		return p.PreviewDigest
-	}()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
-		t.Fatalf("unapplied confirm accepted: %v", err)
+	current, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", current.PreviewDigest)
+	if err != nil || snapshot.Resolution == nil {
+		t.Fatalf("reviewed conflict acceptance: %+v %v", snapshot, err)
 	}
 }
 

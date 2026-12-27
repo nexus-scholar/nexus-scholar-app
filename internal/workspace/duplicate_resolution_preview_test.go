@@ -41,3 +41,43 @@ func TestDuplicateAvailableFieldsReflectValidSourceValues(t *testing.T) {
 		t.Fatalf("missing author offered: %#v", second)
 	}
 }
+
+func TestDecisionPreviewRejectsChangedPolicyVersion(t *testing.T) {
+	group := DuplicateReviewGroup{Members: []string{"a", "b"}, Disposition: DuplicateIndividualReview, Reason: "review"}
+	event := DuplicateDecision{ID: "decision", ProtocolFingerprint: "sha256:protocol", ParserVersion: corpusParserVersion, RuleVersion: "old-policy", Group: group, DuplicateDecisionInput: DuplicateDecisionInput{Members: group.Members, Action: "keep_separate"}}
+	preview, err := projectDuplicateDecisions([]CorpusStudy{{Records: []CorpusRecord{{OccurrenceRef: "a"}, {OccurrenceRef: "b"}}}}, []DuplicateDecision{event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assessment := DuplicateReviewPreview{RuleVersion: duplicatePolicyVersion, Groups: []DuplicateReviewGroup{group}}
+	addChangedEvidenceConflicts(&preview, &assessment, []DuplicateDecision{event}, "sha256:protocol", CorpusMatching{}, nil)
+	if len(preview.Conflicts) != 1 {
+		t.Fatalf("policy change not blocked: %+v", preview)
+	}
+}
+
+func TestDecisionPreviewRejectsChangedCandidateEvidence(t *testing.T) {
+	group := DuplicateReviewGroup{Members: []string{"a", "b"}, Disposition: DuplicateIndividualReview, Reason: "review"}
+	matching := CorpusMatching{ParserVersion: corpusParserVersion, MatchProfile: "corpus-match-v1", MaxCandidates: 10000, Candidates: []CorpusCandidate{{Left: "a", Right: "b", Evidence: []CorpusEvidence{{Rule: "pmid", Identifier: "1"}}}}}
+	event := DuplicateDecision{ID: "decision", ProtocolFingerprint: "sha256:protocol", ParserVersion: corpusParserVersion, RuleVersion: duplicatePolicyVersion, Group: group, DuplicateDecisionInput: DuplicateDecisionInput{Members: group.Members, Action: "confirm", Representative: "a"}}
+	event.CandidateDigest = duplicateCandidateDigest(matching, group.Members)
+	preview, err := projectDuplicateDecisions([]CorpusStudy{{Records: []CorpusRecord{{OccurrenceRef: "a"}, {OccurrenceRef: "b"}}}}, []DuplicateDecision{event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	matching.Candidates[0].Evidence[0].Identifier = "2"
+	assessment := DuplicateReviewPreview{RuleVersion: duplicatePolicyVersion, Groups: []DuplicateReviewGroup{group}}
+	addChangedEvidenceConflicts(&preview, &assessment, []DuplicateDecision{event}, "sha256:protocol", matching, nil)
+	if len(preview.Conflicts) != 1 {
+		t.Fatalf("changed pair evidence not blocked: %+v", preview)
+	}
+	matching.Candidates[0].Evidence[0].Identifier = "1"
+	preview, err = projectDuplicateDecisions([]CorpusStudy{{Records: []CorpusRecord{{OccurrenceRef: "a"}, {OccurrenceRef: "b"}}}}, []DuplicateDecision{event})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addChangedEvidenceConflicts(&preview, &assessment, []DuplicateDecision{event}, "sha256:protocol", matching, map[string]bool{event.ID: true})
+	if len(preview.Conflicts) != 1 {
+		t.Fatalf("later source with incomplete evidence not blocked: %+v", preview)
+	}
+}

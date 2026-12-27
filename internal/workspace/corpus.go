@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -72,13 +73,14 @@ type CorpusSource struct {
 }
 
 type CorpusStudy struct {
-	AbstractFrom           string         `json:"abstract_from,omitempty"`
-	ID                     string         `json:"id"`
-	SnapshotID             string         `json:"snapshot_id,omitempty"`
-	RepresentativeRecordID string         `json:"representative_record_id"`
-	DisplayAbstract        *string        `json:"display_abstract,omitempty"`
-	Rule                   string         `json:"rule"`
-	Records                []CorpusRecord `json:"records"`
+	ResolvedFields         *ResolvedStudyFields `json:"resolved_fields,omitempty"`
+	AbstractFrom           string               `json:"abstract_from,omitempty"`
+	ID                     string               `json:"id"`
+	SnapshotID             string               `json:"snapshot_id,omitempty"`
+	RepresentativeRecordID string               `json:"representative_record_id"`
+	DisplayAbstract        *string              `json:"display_abstract,omitempty"`
+	Rule                   string               `json:"rule"`
+	Records                []CorpusRecord       `json:"records"`
 }
 
 type CorpusPreview struct {
@@ -92,6 +94,7 @@ type CorpusPreview struct {
 }
 
 type CorpusSnapshot struct {
+	Resolution *CorpusResolutionBinding `json:"resolution,omitempty"`
 	CorpusMatching
 	ID                    string        `json:"id"`
 	ReviewID              string        `json:"review_id"`
@@ -546,7 +549,7 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 	if err != nil {
 		return CorpusPreview{}, err
 	}
-	preview, _, err := matchCorpus(ctx, tx, reviewID, protocol, rows)
+	preview, baseFingerprint, err := matchCorpus(ctx, tx, reviewID, protocol, rows)
 	if err != nil {
 		return CorpusPreview{}, err
 	}
@@ -559,11 +562,28 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 	if err != nil {
 		return CorpusPreview{}, err
 	}
-	preview.DecisionResolution = &resolution
 	preview.DuplicateReview, err = assessPreview(ctx, tx, reviewID, rows, preview)
 	if err != nil {
 		return CorpusPreview{}, err
 	}
+	laterSources, err := decisionsWithLaterSources(ctx, tx, reviewID, resolution, history, preview.CorpusMatching)
+	if err != nil {
+		return CorpusPreview{}, err
+	}
+	addChangedEvidenceConflicts(&resolution, preview.DuplicateReview, history, protocol, preview.CorpusMatching, laterSources)
+	addUnreviewedGroupConflicts(&resolution, preview.DuplicateReview)
+	if len(resolution.Decisions) > 0 && len(resolution.Conflicts) == 0 {
+		resolved, binding, err := materializeResolvedCorpus(preview, preview.DuplicateReview, resolution, baseFingerprint)
+		if err != nil {
+			return CorpusPreview{}, err
+		}
+		for i := range resolution.Groups {
+			resolution.Groups[i].Resolved = binding.Groups[i].Fields
+		}
+		preview.Studies = resolved.Studies
+		preview.StudyCount = resolved.StudyCount
+	}
+	preview.DecisionResolution = &resolution
 	return preview, tx.Commit()
 }
 
@@ -606,9 +626,15 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 		return CorpusSnapshot{}, err
 	}
 	if len(matching) > 0 {
-		if json.Unmarshal(matching, &snapshot.CorpusMatching) != nil {
+		var stored struct {
+			CorpusMatching
+			Resolution *CorpusResolutionBinding `json:"resolution,omitempty"`
+		}
+		if json.Unmarshal(matching, &stored) != nil {
 			return CorpusSnapshot{}, ErrUnavailable
 		}
+		snapshot.CorpusMatching = stored.CorpusMatching
+		snapshot.Resolution = stored.Resolution
 	} else if snapshot.DedupAlgorithmVersion == corpusDedupAlgorithmVersion {
 		return CorpusSnapshot{}, ErrUnavailable
 	}
@@ -669,6 +695,10 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 				record.OccurrenceRef = occurrenceRef(stagingSeq, record.Position)
 			}
 			// All members of one study share its cluster rule.
+			if snapshot.Resolution != nil && len(snapshot.Studies[i].Records) > 0 && snapshot.Studies[i].Rule != rule {
+				memberRows.Close()
+				return CorpusSnapshot{}, ErrUnavailable
+			}
 			if err := frozen.bind(&record); err != nil {
 				memberRows.Close()
 				return CorpusSnapshot{}, err
@@ -681,6 +711,14 @@ func readCorpusSnapshot(ctx context.Context, tx *sql.Tx, reviewID string) (Corpu
 			return CorpusSnapshot{}, err
 		}
 		memberRows.Close()
+	}
+	if err := checkResolutionMarker(ctx, tx, &snapshot); err != nil {
+		return CorpusSnapshot{}, err
+	}
+	if snapshot.Resolution != nil {
+		if err := verifyResolvedSnapshot(ctx, tx, &snapshot); err != nil {
+			return CorpusSnapshot{}, err
+		}
 	}
 	return snapshot, nil
 }
@@ -766,19 +804,63 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if decisionBoundDigest(preview.PreviewDigest, decisions) != previewDigest {
 		return CorpusSnapshot{}, ErrCorpusPreviewStale
 	}
-	states, err := duplicateDecisionStates(decisions)
+	existing, existingErr := readCorpusSnapshot(ctx, tx, reviewID)
+	if existingErr != nil && !errors.Is(existingErr, ErrCorpusNotAccepted) {
+		return CorpusSnapshot{}, existingErr
+	}
+	if existingErr == nil && existing.Resolution == nil {
+		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion || existing.Fingerprint != fingerprint {
+			return CorpusSnapshot{}, ErrCorpusAlreadyAccepted
+		}
+		response, err := json.Marshal(existing)
+		if err != nil {
+			return CorpusSnapshot{}, err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_requests(actor,operation,request_key,request_hash,snapshot_id,response) VALUES(?,'accept',?,?,?,?)`, actor, key, requestHash, existing.ID, response); err != nil {
+			return CorpusSnapshot{}, err
+		}
+		if err = tx.Commit(); err != nil {
+			return CorpusSnapshot{}, err
+		}
+		return existing, nil
+	}
+	projection, err := projectDuplicateDecisions(preview.Studies, decisions)
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
-	for _, state := range states {
-		if len(state.Active) > 0 {
-			return CorpusSnapshot{}, ErrCorpusDecisionUnapplied
+	assessment, err := assessPreview(ctx, tx, reviewID, rows, preview)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	laterSources, err := decisionsWithLaterSources(ctx, tx, reviewID, projection, decisions, preview.CorpusMatching)
+	if err != nil {
+		return CorpusSnapshot{}, err
+	}
+	addChangedEvidenceConflicts(&projection, assessment, decisions, protocol.Fingerprint, preview.CorpusMatching, laterSources)
+	addUnreviewedGroupConflicts(&projection, assessment)
+	if len(projection.Conflicts) > 0 {
+		return CorpusSnapshot{}, ErrCorpusDecisionUnapplied
+	}
+	var binding *CorpusResolutionBinding
+	if len(projection.Decisions) > 0 {
+		resolved, value, err := materializeResolvedCorpus(preview, assessment, projection, fingerprint)
+		if err != nil {
+			return CorpusSnapshot{}, err
 		}
+		preview = resolved
+		fingerprint, err = resolutionFingerprint(value)
+		if err != nil {
+			return CorpusSnapshot{}, err
+		}
+		binding = &value
 	}
 
-	existing, existingErr := readCorpusSnapshot(ctx, tx, reviewID)
+	algorithm := corpusDedupAlgorithmVersion
+	if binding != nil {
+		algorithm = resolvedCorpusVersion
+	}
 	if existingErr == nil {
-		if existing.DedupAlgorithmVersion != corpusDedupAlgorithmVersion || existing.Fingerprint != fingerprint {
+		if existing.DedupAlgorithmVersion != algorithm || existing.Fingerprint != fingerprint {
 			return CorpusSnapshot{}, ErrCorpusAlreadyAccepted
 		}
 		response, err := json.Marshal(existing)
@@ -796,7 +878,10 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if !errors.Is(existingErr, ErrCorpusNotAccepted) {
 		return CorpusSnapshot{}, existingErr
 	}
-	matching, err := json.Marshal(preview.CorpusMatching)
+	matching, err := json.Marshal(struct {
+		CorpusMatching
+		Resolution *CorpusResolutionBinding `json:"resolution,omitempty"`
+	}{preview.CorpusMatching, binding})
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
@@ -806,20 +891,30 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_snapshots(id,review_id,protocol_fingerprint,protocol_version,dedup_algorithm_version,record_count,study_count,fingerprint,created_by,created_at,matching) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-		snapshotID, reviewID, protocol.Fingerprint, protocol.Confirmation.ProtocolVersion, corpusDedupAlgorithmVersion, len(rows), preview.StudyCount, fingerprint, actor, now, matching); err != nil {
+		snapshotID, reviewID, protocol.Fingerprint, protocol.Confirmation.ProtocolVersion, algorithm, len(rows), preview.StudyCount, fingerprint, actor, now, matching); err != nil {
 		return CorpusSnapshot{}, err
 	}
 	snapshot := CorpusSnapshot{
-		CorpusMatching: preview.CorpusMatching,
-		ID:             snapshotID, ReviewID: reviewID, ProtocolFingerprint: protocol.Fingerprint,
-		ProtocolVersion: protocol.Confirmation.ProtocolVersion, DedupAlgorithmVersion: corpusDedupAlgorithmVersion,
+		CorpusMatching: preview.CorpusMatching, Resolution: binding,
+		ID: snapshotID, ReviewID: reviewID, ProtocolFingerprint: protocol.Fingerprint,
+		ProtocolVersion: protocol.Confirmation.ProtocolVersion, DedupAlgorithmVersion: algorithm,
 		RecordCount: len(rows), StudyCount: preview.StudyCount, Fingerprint: fingerprint,
 		CreatedBy: actor, CreatedAt: now, Studies: []CorpusStudy{},
 	}
 	for _, study := range preview.Studies {
-		studyID, err := newID("STY-")
-		if err != nil {
-			return CorpusSnapshot{}, err
+		var studyID string
+		if binding != nil {
+			refs := make([]string, 0, len(study.Records))
+			for _, record := range study.Records {
+				refs = append(refs, record.OccurrenceRef)
+			}
+			sort.Strings(refs)
+			studyID = resolvedStudyID(reviewID, fingerprint, refs)
+		} else {
+			studyID, err = newID("STY-")
+			if err != nil {
+				return CorpusSnapshot{}, err
+			}
 		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_studies(id,snapshot_id,representative_record_id,display_abstract,abstract_from) VALUES(?,?,?,?,?)`,
 			studyID, snapshotID, study.RepresentativeRecordID, nullString(study.DisplayAbstract), study.AbstractFrom); err != nil {
@@ -834,8 +929,8 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 		snapshot.Studies = append(snapshot.Studies, study)
 	}
 	if err = appendWorkspaceAudit(ctx, tx, workspaceID, actor, "corpus_snapshot", snapshotID, "corpus_accept", map[string]any{
-		"review_id": reviewID, "protocol_fingerprint": protocol.Fingerprint,
-		"dedup_algorithm_version": corpusDedupAlgorithmVersion,
+		"review_id": reviewID, "protocol_fingerprint": protocol.Fingerprint, "protocol_version": protocol.Confirmation.ProtocolVersion, "snapshot_created_at": now,
+		"dedup_algorithm_version": algorithm,
 		"parser_version":          corpusParserVersion, "max_candidates": preview.MaxCandidates,
 		"candidate_count": len(preview.Candidates), "candidates_truncated": preview.CandidatesTruncated,
 		"record_count": len(rows), "study_count": preview.StudyCount, "fingerprint": fingerprint,

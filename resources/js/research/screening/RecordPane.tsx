@@ -164,6 +164,22 @@ export default function RecordPane({
                             <DetailRow label="Study id" value={study.id} />
                             <DetailRow label="Seat view" value={seat.trim() || '(none)'} />
                         </dl>
+                        {study.field_sources && study.field_sources.length > 0 && (
+                            <div>
+                                <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                                    Field sources
+                                </p>
+                                <ul>
+                                    {study.field_sources.map((source) => (
+                                        <li key={source.field} className="text-xs">
+                                            {source.field}: {source.source_label} · record {source.position} · source{' '}
+                                            {source.source_id} (
+                                            {source.explicit ? 'chosen' : 'preferred record fallback'})
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )}
                         <div>
                             <p className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                                 {adjudicator ? 'Event history' : 'Your events on this study'}

@@ -1,15 +1,19 @@
 package workspace
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"reflect"
 	"sort"
 )
 
 type DecisionPreviewGroup struct {
-	Members        []string          `json:"members"`
-	DecisionID     string            `json:"decision_id,omitempty"`
-	Representative string            `json:"representative,omitempty"`
-	FieldSources   map[string]string `json:"field_sources,omitempty"`
+	Resolved       *ResolvedStudyFields `json:"resolved,omitempty"`
+	Members        []string             `json:"members"`
+	DecisionID     string               `json:"decision_id,omitempty"`
+	Representative string               `json:"representative,omitempty"`
+	FieldSources   map[string]string    `json:"field_sources,omitempty"`
 }
 type DecisionPreviewConflict struct {
 	DecisionIDs []string `json:"decision_ids"`
@@ -36,17 +40,16 @@ type DecisionResolutionPreview struct {
 }
 
 func decisionBoundDigest(base string, history []DuplicateDecision) string {
-	if len(history) == 0 {
-		return base
-	}
 	ids := make([]string, 0, len(history))
 	for _, event := range history {
 		ids = append(ids, event.ID)
 	}
 	raw, _ := json.Marshal(struct {
+		Version   string   `json:"version"`
+		Policy    string   `json:"policy"`
 		Base      string   `json:"base"`
 		Decisions []string `json:"decisions"`
-	}{base, ids})
+	}{resolvedCorpusVersion, duplicatePolicyVersion, base, ids})
 	return "sha256:" + digest(raw)
 }
 
@@ -180,5 +183,234 @@ func projectDuplicateDecisions(studies []CorpusStudy, history []DuplicateDecisio
 		}
 	}
 	sort.Slice(result.Groups, func(i, j int) bool { return result.Groups[i].Members[0] < result.Groups[j].Members[0] })
+	return result, nil
+}
+
+// Existing Corpus groups are proposals. An unsafe multi-record group must
+// have an explicit decision even when another group has been reviewed.
+func addUnreviewedGroupConflicts(projection *DecisionResolutionPreview, assessment *DuplicateReviewPreview) {
+	covered := map[string]bool{}
+	for _, decision := range projection.Decisions {
+		for _, ref := range decision.Members {
+			covered[ref] = true
+		}
+	}
+	for _, group := range assessment.Groups {
+		if len(group.Members) < 2 || group.Disposition != DuplicateIndividualReview {
+			continue
+		}
+		reviewed := true
+		for _, ref := range group.Members {
+			if !covered[ref] {
+				reviewed = false
+				break
+			}
+		}
+		if !reviewed {
+			projection.Conflicts = append(projection.Conflicts, DecisionPreviewConflict{DecisionIDs: []string{}, Members: append([]string(nil), group.Members...), Reason: "proposed group requires individual review"})
+		}
+	}
+}
+
+func sameDuplicateGroupEvidence(left, right DuplicateReviewGroup) bool {
+	left.ConnectedComponent = nil
+	right.ConnectedComponent = nil
+	if left.AuthorConflicts == nil {
+		left.AuthorConflicts = []DuplicateAuthorEvidence{}
+	}
+	if right.AuthorConflicts == nil {
+		right.AuthorConflicts = []DuplicateAuthorEvidence{}
+	}
+	if left.IdentifierConflicts == nil {
+		left.IdentifierConflicts = []DuplicateIdentifierConflict{}
+	}
+	if right.IdentifierConflicts == nil {
+		right.IdentifierConflicts = []DuplicateIdentifierConflict{}
+	}
+	if left.Notes == nil {
+		left.Notes = []string{}
+	}
+	if right.Notes == nil {
+		right.Notes = []string{}
+	}
+	if left.Reasons == nil {
+		left.Reasons = []string{}
+	}
+	if right.Reasons == nil {
+		right.Reasons = []string{}
+	}
+	return reflect.DeepEqual(left, right)
+}
+
+func addChangedEvidenceConflicts(projection *DecisionResolutionPreview, assessment *DuplicateReviewPreview, history []DuplicateDecision, protocol string, matching CorpusMatching, laterSources map[string]bool) {
+	if len(projection.Decisions) == 0 {
+		return
+	}
+	events := map[string]DuplicateDecision{}
+	for _, event := range history {
+		events[event.ID] = event
+	}
+	candidates := append(append([]DuplicateReviewGroup{}, assessment.Groups...), assessment.CandidateComponents...)
+	byMembers := map[string]*DuplicateReviewGroup{}
+	for i := range candidates {
+		raw, _ := json.Marshal(candidates[i].Members)
+		key := string(raw)
+		if byMembers[key] == nil {
+			byMembers[key] = &candidates[i]
+		}
+	}
+	blocked := map[string]bool{}
+	for _, conflict := range projection.Conflicts {
+		for _, id := range conflict.DecisionIDs {
+			blocked[id] = true
+		}
+	}
+	candidateIndex := indexDuplicateCandidates(matching.Candidates)
+	for _, active := range projection.Decisions {
+		if blocked[active.ID] {
+			continue
+		}
+		event, ok := events[active.ID]
+		if !ok {
+			projection.Conflicts = append(projection.Conflicts, DecisionPreviewConflict{DecisionIDs: []string{active.ID}, Members: active.Members, Reason: "decision evidence is unavailable"})
+			continue
+		}
+		key, _ := json.Marshal(active.Members)
+		current := byMembers[string(key)]
+		changed := current == nil || event.RuleVersion != assessment.RuleVersion || event.ParserVersion != corpusParserVersion || event.ProtocolFingerprint != protocol || laterSources[event.ID]
+		if !changed && event.CandidateDigest != "" {
+			refs := append([]string(nil), event.Members...)
+			if event.Connected != nil {
+				refs = append(refs, event.Connected.Members...)
+			}
+			changed = event.CandidateDigest != duplicateCandidateDigestIndexed(matching, refs, candidateIndex)
+		}
+		if !changed {
+			changed = !sameDuplicateGroupEvidence(event.Group, *current)
+			if !changed && current.ConnectedComponent != nil {
+				index := *current.ConnectedComponent
+				changed = event.Connected == nil || index < 0 || index >= len(assessment.CandidateComponents)
+				if !changed {
+					changed = !sameDuplicateGroupEvidence(*event.Connected, assessment.CandidateComponents[index])
+				}
+			} else if !changed && event.Connected != nil {
+				changed = true
+			}
+		}
+		if changed {
+			projection.Conflicts = append(projection.Conflicts, DecisionPreviewConflict{DecisionIDs: []string{active.ID}, Members: append([]string(nil), active.Members...), Reason: "decision evidence changed; review this group again"})
+		}
+	}
+}
+
+func indexDuplicateCandidates(candidates []CorpusCandidate) map[string][]int {
+	index := map[string][]int{}
+	for i, candidate := range candidates {
+		index[candidate.Left] = append(index[candidate.Left], i)
+		if candidate.Right != candidate.Left {
+			index[candidate.Right] = append(index[candidate.Right], i)
+		}
+	}
+	return index
+}
+func duplicateCandidateDigest(matching CorpusMatching, members []string) string {
+	return duplicateCandidateDigestIndexed(matching, members, indexDuplicateCandidates(matching.Candidates))
+}
+func duplicateCandidateDigestIndexed(matching CorpusMatching, members []string, index map[string][]int) string {
+	refs := map[string]bool{}
+	for _, ref := range members {
+		refs[ref] = true
+	}
+	keys := make([]string, 0, len(refs))
+	for ref := range refs {
+		keys = append(keys, ref)
+	}
+	sort.Strings(keys)
+	seen := map[int]bool{}
+	indices := []int{}
+	for _, ref := range keys {
+		for _, i := range index[ref] {
+			if !seen[i] {
+				seen[i] = true
+				indices = append(indices, i)
+			}
+		}
+	}
+	sort.Ints(indices)
+	candidates := make([]CorpusCandidate, 0, len(indices))
+	for _, i := range indices {
+		candidates = append(candidates, matching.Candidates[i])
+	}
+	raw, _ := json.Marshal(struct {
+		Version    string            `json:"version"`
+		Parser     string            `json:"parser"`
+		Profile    string            `json:"profile"`
+		Limit      int               `json:"limit"`
+		Truncated  bool              `json:"truncated"`
+		Members    []string          `json:"members"`
+		Candidates []CorpusCandidate `json:"candidates"`
+	}{"nexus-candidate-evidence-v1", matching.ParserVersion, matching.MatchProfile, matching.MaxCandidates, matching.CandidatesTruncated, keys, candidates})
+	return "sha256:" + digest(raw)
+}
+
+// Older decisions did not record their candidate evidence. A later staged
+// source makes that evidence unverifiable, so require a fresh decision.
+func decisionsWithLaterSources(ctx context.Context, tx *sql.Tx, reviewID string, projection DecisionResolutionPreview, history []DuplicateDecision, matching CorpusMatching) (map[string]bool, error) {
+	result := map[string]bool{}
+	events := map[string]DuplicateDecision{}
+	for _, event := range history {
+		events[event.ID] = event
+	}
+	needed := false
+	for _, active := range projection.Decisions {
+		event, ok := events[active.ID]
+		if !ok {
+			return nil, ErrUnavailable
+		}
+		if event.CandidateDigest == "" || matching.CandidatesTruncated {
+			needed = true
+		}
+	}
+	if !needed {
+		return result, nil
+	}
+	var lastStage int64
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sequence),0) FROM audit_events WHERE encoding='contract-v1' AND json_extract(CAST(envelope AS TEXT),'$.action')='corpus_stage' AND json_extract(CAST(envelope AS TEXT),'$.payload.review_id')=?`, reviewID).Scan(&lastStage); err != nil {
+		return nil, err
+	}
+	sequences := map[string]int64{}
+	rows, err := tx.QueryContext(ctx, `SELECT sequence,json_extract(CAST(envelope AS TEXT),'$.object_id') FROM audit_events WHERE encoding='contract-v1' AND json_extract(CAST(envelope AS TEXT),'$.action')='duplicate_decision' AND json_extract(CAST(envelope AS TEXT),'$.payload.review_id')=?`, reviewID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var seq int64
+		var id string
+		if err = rows.Scan(&seq, &id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		if _, exists := sequences[id]; exists {
+			rows.Close()
+			return nil, ErrUnavailable
+		}
+		sequences[id] = seq
+	}
+	if err = rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	for _, active := range projection.Decisions {
+		event := events[active.ID]
+		if event.CandidateDigest != "" && !matching.CandidatesTruncated {
+			continue
+		}
+		seq, ok := sequences[event.ID]
+		if !ok {
+			return nil, ErrUnavailable
+		}
+		result[event.ID] = lastStage > seq
+	}
 	return result, nil
 }

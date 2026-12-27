@@ -208,8 +208,20 @@ export type CorpusSource = {
     records: CorpusRecord[];
     diagnostics: CorpusDiagnostic[];
 };
+export type ResolvedStudyFields = {
+    decision_id: string;
+    sources: Record<string, string>;
+    explicit_fields: string[];
+    title?: string | null;
+    authors: string[];
+    year?: number | null;
+    abstract?: string | null;
+    venue?: string | null;
+    publication_type?: string | null;
+};
 export type CorpusStudy = {
     abstract_from?: string;
+    resolved_fields?: ResolvedStudyFields;
     id?: string;
     representative_record_id: string;
     display_abstract?: string | null;
@@ -264,6 +276,7 @@ export type DecisionResolutionPreview = {
         decision_id?: string;
         representative?: string;
         field_sources?: Record<string, string>;
+        resolved?: ResolvedStudyFields;
     }[];
     conflicts: { decision_ids: string[]; members: string[]; reason: string }[];
     decisions: {
@@ -316,6 +329,14 @@ export type ScreeningEvent = {
     created_at: string;
 };
 export type ScreeningStudy = {
+    field_sources?: {
+        field: string;
+        source_id: string;
+        source_label: string;
+        occurrence_ref: string;
+        position: number;
+        explicit: boolean;
+    }[];
     id: string;
     title?: string | null;
     abstract?: string | null;

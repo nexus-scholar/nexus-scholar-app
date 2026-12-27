@@ -24,6 +24,7 @@ type DuplicateDecisionInput struct {
 }
 
 type DuplicateDecision struct {
+	CandidateDigest     string                         `json:"candidate_digest,omitempty"`
 	PriorDecisionID     string                         `json:"prior_decision_id,omitempty"`
 	PriorPreviewDigest  string                         `json:"prior_preview_digest,omitempty"`
 	UndoDecisionID      string                         `json:"undo_decision_id,omitempty"`
@@ -271,6 +272,7 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 			}
 		}
 	}
+	event.CandidateDigest = duplicateCandidateDigest(preview.CorpusMatching, relevant)
 	sourceIDs := map[string]bool{}
 	evidence := map[string]DuplicateOccurrenceEvidence{}
 	for _, item := range assessment.Occurrences {
