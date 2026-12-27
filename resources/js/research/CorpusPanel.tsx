@@ -1125,6 +1125,7 @@ function DuplicateAssessment({
         <Card>
             <CardHeader>
                 <CardTitle>Duplicate review assessment</CardTitle>
+                <p className="text-xs text-muted-foreground">Advisory rule {review.rule_version}</p>
                 <CardDescription>
                     Advisory only. Accepting the corpus still uses the groups in the Studies list. These assessments
                     do not change membership or resolve possible duplicates.
@@ -1146,7 +1147,30 @@ function DuplicateAssessment({
                         <summary>
                             {kind} {current * 20 + index + 1} · {group.disposition.replaceAll('_', ' ')}
                         </summary>
-                        <p>{group.reason}</p>
+                        <ul>
+                            {group.reasons.map((reason, i) => (
+                                <li key={i}>{reason}</li>
+                            ))}
+                        </ul>
+                        {group.notes.map((note, i) => (
+                            <p key={i}>{note}</p>
+                        ))}
+                        {group.identifier_conflicts.map((conflict) => (
+                            <div key={conflict.kind}>
+                                <p>Conflicting {conflict.kind.toUpperCase()}</p>
+                                <ul>
+                                    {conflict.values.map((value, index) => {
+                                        const source = evidence.get(value.ref);
+                                        const label = source
+                                            ? (sourceLabels.get(source.source_id) ?? source.source_name) +
+                                              ' · record ' +
+                                              source.position
+                                            : 'Source record unavailable';
+                                        return <li key={value.ref + index}>{label}: {value.value}</li>;
+                                    })}
+                                </ul>
+                            </div>
+                        ))}
                         <ul>
                             {group.members.map((ref) => {
                                 const item = evidence.get(ref);

@@ -79,6 +79,9 @@ func TestCorpusPreviewAssessesConnectedCandidateBridge(t *testing.T) {
 		t.Fatalf("preview %+v", preview)
 	}
 	component := preview.DuplicateReview.CandidateComponents[0]
+	if len(component.IdentifierConflicts) != 1 || component.IdentifierConflicts[0].Kind != "doi" || len(component.IdentifierConflicts[0].Values) != 2 {
+		t.Fatalf("identifier conflict evidence: %+v", component.IdentifierConflicts)
+	}
 	if len(component.Members) != 3 || component.Disposition != workspace.DuplicateIndividualReview || component.Reason == "" {
 		t.Fatalf("bridge %+v", component)
 	}
@@ -127,7 +130,7 @@ func TestCorpusPreviewDiagnosticsAndNBIBAuthors(t *testing.T) {
 	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateIndividualReview {
 		t.Fatalf("AU/FAU should fall back: %+v", preview.DuplicateReview)
 	}
-	if preview.DuplicateReview.Groups[0].Reason != "source author lists differ" {
+	if preview.DuplicateReview.Groups[0].Reason != "compatible initials; identity remains ambiguous" {
 		t.Fatalf("reason: %+v", preview.DuplicateReview.Groups[0])
 	}
 }
@@ -317,7 +320,7 @@ func TestCorpusSourceDiagnosticsAreSerializedOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := bytes.Count(raw, []byte("IMPORT_UNEXPECTED_END")); count != 301 {
+	if count := bytes.Count(raw, []byte("IMPORT_UNEXPECTED_END")); count != 302 {
 		t.Fatalf("warnings repeated %d times", count)
 	}
 	full, err := json.Marshal(preview)
@@ -330,5 +333,88 @@ func TestCorpusSourceDiagnosticsAreSerializedOnce(t *testing.T) {
 	}
 	if len(raw) > 1000000 {
 		t.Fatalf("unexpected preview size %d bytes", len(raw))
+	}
+}
+func TestCorpusPreviewKeepsHarmlessDiagnosticWithoutBlocking(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "harmless", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "harmless")
+	base := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/a\n"
+	data := base + "AB  - First sentence.\nSecond sentence.\nER  -\n" + base + "ER  -\n"
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "Synthetic", "test.ris", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.Occurrences[0].Diagnostics) != 1 || preview.DuplicateReview.Occurrences[0].Diagnostics[0].Code != "IMPORT_RIS_ABSTRACT_CONTINUATION" {
+		t.Fatal("recovery diagnostic lost")
+	}
+	if len(preview.DuplicateReview.Groups[0].Notes) != 1 || !strings.Contains(preview.DuplicateReview.Groups[0].Notes[0], "non-blocking") {
+		t.Fatal("non-blocking diagnostic explanation missing")
+	}
+	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateAutomatic {
+		t.Fatalf("harmless diagnostic blocked assessment: %+v", preview.DuplicateReview.Groups)
+	}
+}
+func TestCorpusPreviewRetainsConflictsAlongsideDiagnostics(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "all-evidence", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "all-evidence")
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - " + doi + "\nER  -\n"
+	}
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "Synthetic", "test.ris", []byte("ER  -\n"+record("10.1000/a")+record("10.1000/b")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.CandidateComponents) != 1 {
+		t.Fatalf("candidate components %+v", preview.DuplicateReview)
+	}
+	group := preview.DuplicateReview.CandidateComponents[0]
+	if group.Disposition != workspace.DuplicateIndividualReview || len(group.IdentifierConflicts) != 1 || group.IdentifierConflicts[0].Kind != "doi" || len(group.IdentifierConflicts[0].Values) != 2 {
+		t.Fatalf("conflicts %+v", group)
+	}
+	foundDiagnostic, foundConflict := false, false
+	for _, reason := range group.Reasons {
+		if strings.Contains(reason, "IMPORT_UNEXPECTED_END") {
+			foundDiagnostic = true
+		}
+		if strings.Contains(reason, "conflicting doi") {
+			foundConflict = true
+		}
+	}
+	if !foundDiagnostic || !foundConflict {
+		t.Fatalf("reasons %+v", group.Reasons)
 	}
 }

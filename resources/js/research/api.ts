@@ -232,6 +232,9 @@ export type DuplicateReviewGroup = {
     members: string[];
     disposition: 'automatic_eligible' | 'bulk_review_eligible' | 'individual_review';
     reason: string;
+    reasons: string[];
+    notes: string[];
+    identifier_conflicts: { kind: string; values: { ref: string; value: string }[] }[];
 };
 export type DuplicateReviewPreview = {
     rule_version: string;

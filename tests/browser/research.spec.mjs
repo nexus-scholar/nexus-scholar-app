@@ -574,3 +574,22 @@ test('source diagnostics remain visible in duplicate assessment', async ({ app }
     await app.getByText(/Proposed group 1 · individual review/).click();
     await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
 });
+test('advisory review retains source warnings and identifier conflicts together', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (doi) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'conflicts.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('ER  -\n' + record('10.1000/a') + record('10.1000/b')),
+    });
+    await button(app, 'Stage source').click();
+    await app.getByText(/Connected possible duplicates 1 · individual review/).click();
+    await expect(app.getByText('source diagnostic IMPORT_UNEXPECTED_END requires individual review')).toBeVisible();
+    await expect(app.getByText('conflicting doi identifiers', { exact: true })).toBeVisible();
+    await expect(app.getByText('Synthetic · record 1: 10.1000/a')).toBeVisible();
+    await expect(app.getByText('Synthetic · record 2: 10.1000/b')).toBeVisible();
+});
