@@ -89,6 +89,13 @@ func TestStructuredDiscoveryCorpus(t *testing.T) {
 	if err != nil || stale.StudyCount != 4 || len(stale.Candidates) != 0 {
 		t.Fatalf("Discovery hint affected membership: %+v %v", stale, err)
 	}
+	if stale.DuplicateReview == nil || len(stale.DuplicateReview.Occurrences) != 4 {
+		t.Fatal("missing Discovery assessment evidence")
+	}
+	evidence := stale.DuplicateReview.Occurrences[0]
+	if evidence.Discovery == nil || evidence.Discovery.RunID != run.ID || evidence.Discovery.Ordinal != 0 || evidence.Discovery.Record.Venue != "Field Studies" || len(evidence.Record.Fields) != 0 || len(evidence.Record.PublicationTypes) != 1 {
+		t.Fatalf("Discovery evidence: %+v", evidence)
+	}
 	second := stage("second")
 	if first.ID == second.ID || first.SHA256 != second.SHA256 || first.Records[0].OccurrenceRef == second.Records[0].OccurrenceRef {
 		t.Fatal("repeated import lost occurrence identity")

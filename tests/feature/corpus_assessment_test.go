@@ -1,0 +1,267 @@
+package feature_test
+
+import (
+	"app/internal/workspace"
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestCorpusPreviewAssessesFullProposedGroups(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "assessment", "Synthetic assessment")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "assessment")
+	source := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/x\nER  -\n" +
+		"TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2025\nJO  - Journal\nDO  - 10.1000/x\nER  -\n"
+	staged, err := store.StageSource(ctx, actor, ws.ID, review, "stage", "Synthetic", "test.ris", []byte(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.StudyCount != 1 || preview.DuplicateReview == nil || len(preview.DuplicateReview.Groups) != 1 {
+		t.Fatalf("preview: %+v", preview)
+	}
+	group := preview.DuplicateReview.Groups[0]
+	if group.Disposition != workspace.DuplicateIndividualReview || group.Reason != "publication years differ across records" || len(group.Members) != 2 {
+		t.Fatalf("group: %+v", group)
+	}
+	if preview.DuplicateReview.Occurrences[0].SourceID != staged.ID || len(preview.DuplicateReview.Occurrences[0].Record.Fields) == 0 {
+		t.Fatalf("evidence missing: %+v", preview.DuplicateReview)
+	}
+}
+func TestCorpusPreviewAssessesConnectedCandidateBridge(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "bridge", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "bridge")
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	data := record("DO  - 10.1000/a\n") + record("") + record("DO  - 10.1000/b\n")
+	src, err := store.StageSource(ctx, actor, ws.ID, review, "stage", "bridge", "bridge.ris", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.StudyCount != 3 || preview.DuplicateReview == nil || len(preview.DuplicateReview.CandidateComponents) != 1 {
+		t.Fatalf("preview %+v", preview)
+	}
+	component := preview.DuplicateReview.CandidateComponents[0]
+	if len(component.Members) != 3 || component.Disposition != workspace.DuplicateIndividualReview || component.Reason == "" {
+		t.Fatalf("bridge %+v", component)
+	}
+	if len(preview.DuplicateReview.Occurrences) != 3 || preview.DuplicateReview.Occurrences[0].Ref != src.Records[0].OccurrenceRef {
+		t.Fatal("occurrence provenance missing")
+	}
+	accepted, err := store.AcceptCorpus(ctx, actor, ws.ID, review, "accept", preview.PreviewDigest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := store.AcceptCorpus(ctx, actor, ws.ID, review, "replay", preview.PreviewDigest)
+	if err != nil || replay.ID != accepted.ID || replay.Fingerprint != accepted.Fingerprint {
+		t.Fatalf("acceptance replay %v", err)
+	}
+}
+
+func TestCorpusPreviewDiagnosticsAndNBIBAuthors(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "nbib", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "nbib")
+	data := "PMID- 123\nTI  - Study\nFAU - Lee, Alice\nAU  - Lee A\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n"
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "first", "NBIB", "test.nbib", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "second", "NBIB", "test.nbib", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateIndividualReview {
+		t.Fatalf("AU/FAU should fall back: %+v", preview.DuplicateReview)
+	}
+	if preview.DuplicateReview.Groups[0].Reason != "source author lists differ" {
+		t.Fatalf("reason: %+v", preview.DuplicateReview.Groups[0])
+	}
+}
+func TestCorpusPreviewDowngradesGroupConnectedToConflict(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "group-bridge", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "group-bridge")
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	data := record("DO  - 10.1000/a\n") + record("DO  - 10.1000/a\n") + record("") + record("DO  - 10.1000/b\n")
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "bridge", "bridge.ris", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateIndividualReview {
+		t.Fatalf("proposed group escaped conflict: %+v", preview.DuplicateReview.Groups)
+	}
+	if len(preview.DuplicateReview.CandidateComponents) != 1 || len(preview.DuplicateReview.CandidateComponents[0].Members) != 4 {
+		t.Fatalf("component: %+v", preview.DuplicateReview.CandidateComponents)
+	}
+}
+func TestCorpusPreviewEligibleGroupsAndCandidates(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "positive", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "positive")
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	data := record("DO  - 10.1000/a\n") + record("DO  - 10.1000/a\n") + record("")
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "positive", "positive.ris", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateAutomatic {
+		t.Fatalf("group: %+v", preview.DuplicateReview.Groups)
+	}
+	if len(preview.DuplicateReview.CandidateComponents) != 1 || preview.DuplicateReview.CandidateComponents[0].Disposition != workspace.DuplicateBulkReview || len(preview.DuplicateReview.CandidateComponents[0].Members) != 3 {
+		t.Fatalf("component: %+v", preview.DuplicateReview.CandidateComponents)
+	}
+}
+func TestCorpusPreviewRetainsRecordDiagnostics(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "diagnostic", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "diagnostic")
+	record := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - 10.1000/a\n"
+	data := record + "ER  -\n" + record + "PY  - 2025\nER  -\n"
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "diagnostic", "diagnostic.ris", []byte(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := preview.DuplicateReview.Groups[0]
+	if group.Disposition != workspace.DuplicateIndividualReview || group.Reason != "source diagnostic IMPORT_MULTIPLE_VALUES requires individual review" {
+		t.Fatalf("group %+v", group)
+	}
+	if len(preview.DuplicateReview.Occurrences[1].Diagnostics) != 1 || preview.DuplicateReview.Occurrences[1].Diagnostics[0].Code != "IMPORT_MULTIPLE_VALUES" {
+		t.Fatalf("diagnostics %+v", preview.DuplicateReview.Occurrences[1])
+	}
+}
+func TestCorpusPreviewTruncatedAssessmentIsConservative(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "truncated-assessment", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "truncated-assessment")
+	record := "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nER  -\n"
+	_, err = store.StageSource(ctx, actor, ws.ID, review, "stage", "Synthetic", "test.ris", []byte(strings.Repeat(record, 143)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !preview.DuplicateReview.CandidateListIncomplete || len(preview.DuplicateReview.CandidateComponents) != 1 {
+		t.Fatalf("truncated %+v", preview.DuplicateReview)
+	}
+	component := preview.DuplicateReview.CandidateComponents[0]
+	if len(component.Members) != 143 || component.Disposition != workspace.DuplicateIndividualReview || component.Reason != "candidate list truncated; connected evidence is incomplete" {
+		t.Fatalf("component %+v", component)
+	}
+}

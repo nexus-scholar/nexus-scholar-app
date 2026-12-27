@@ -228,7 +228,29 @@ export type CorpusMatching = {
         conflicts: string[];
     }[];
 };
-export type CorpusPreview = CorpusMatching & { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[] };
+export type DuplicateReviewGroup = {
+    members: string[];
+    disposition: 'automatic_eligible' | 'bulk_review_eligible' | 'individual_review';
+    reason: string;
+};
+export type DuplicateReviewPreview = {
+    rule_version: string;
+    candidate_list_incomplete: boolean;
+    occurrences: {
+        ref: string;
+        source_id: string;
+        source_name: string;
+        source_sha256: string;
+        source_format: string;
+        position: number;
+        record: unknown;
+        diagnostics: unknown[];
+        discovery?: unknown;
+    }[];
+    groups: DuplicateReviewGroup[];
+    candidate_components: DuplicateReviewGroup[];
+};
+export type CorpusPreview = CorpusMatching & { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[]; duplicate_review?: DuplicateReviewPreview };
 export type CorpusSnapshot = CorpusMatching & {
     id: string;
     review_id: string;

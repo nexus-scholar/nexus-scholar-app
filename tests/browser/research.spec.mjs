@@ -478,10 +478,14 @@ test('possible duplicates stay separate before acceptance', async ({ app }) => {
         .setInputFiles({ name: 'candidates.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
     await button(app, 'Stage source').click();
     await expect(app.getByText('Possible duplicates (1)')).toBeVisible();
+    await expect(app.getByText('Duplicate review assessment')).toBeVisible();
+    await expect(app.getByText(/Connected possible duplicates 1 · individual review/)).toBeVisible();
+    await app.getByText(/Connected possible duplicates 1 · individual review/).click();
+    await expect(app.getByText('missing or conflicting title, year, venue or publication type')).toBeVisible();
     await app.getByText('Possible pair 1').click();
     await expect(app.getByText('Match evidence')).toBeVisible();
-    await expect(app.getByText('Candidates · record 1')).toBeVisible();
-    await expect(app.getByText('Candidates · record 2')).toBeVisible();
+    await expect(app.getByText('Candidates · record 1').first()).toBeVisible();
+    await expect(app.getByText('Candidates · record 2').first()).toBeVisible();
     await expect(app.getByText(/year difference 0/)).toBeVisible();
     await expect(
         app.getByText('These records remain separate studies for screening. Review the evidence before accepting.'),
@@ -537,4 +541,19 @@ test('automatic DOI grouping is distinct from an empty candidate list', async ({
     await expect(app.getByText('Records grouped automatically').locator('..')).toContainText('2');
     await app.getByText('Automatically grouped', { exact: false }).click();
     await expect(app.getByText('Grouped study', { exact: true }).first()).toBeVisible();
+});
+
+test('a conflicting DOI group shows an advisory review reason', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (year) => 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - ' + year + '\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app.locator('#corpus-source-file').setInputFiles({ name: 'conflict.ris', mimeType: 'text/plain', buffer: Buffer.from(record(2024) + record(2025)) });
+    await button(app, 'Stage source').click();
+    await expect(app.getByText(/Proposed group 1 · individual review/)).toBeVisible();
+    await app.getByText(/Proposed group 1 · individual review/).click();
+    await expect(app.getByText('publication years differ across records')).toBeVisible();
+    await expect(app.getByText('Synthetic · record 1')).toBeVisible();
+    await expect(app.getByText(/Advisory only/)).toBeVisible();
 });

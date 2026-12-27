@@ -345,6 +345,9 @@ func TestCorpusOccurrenceIntegrity(t *testing.T) {
 	if err != nil || bounded.StudyCount != 143 || !bounded.CandidatesTruncated || len(bounded.Candidates) != 10000 {
 		t.Fatalf("groups=%d truncated=%v candidates=%d err=%v", bounded.StudyCount, bounded.CandidatesTruncated, len(bounded.Candidates), err)
 	}
+	if bounded.DuplicateReview == nil || !bounded.DuplicateReview.CandidateListIncomplete || len(bounded.DuplicateReview.CandidateComponents) != 1 || bounded.DuplicateReview.CandidateComponents[0].Disposition != workspace.DuplicateIndividualReview {
+		t.Fatalf("truncated candidate assessment: %+v", bounded.DuplicateReview)
+	}
 	for i, study := range bounded.Studies {
 		if study.Records[0].Position != i+1 {
 			t.Fatal("lexical order changed occurrence order")

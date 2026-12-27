@@ -1,6 +1,6 @@
 # Duplicate resolution policy and first implementation slice
 
-M3.6 aims to reduce duplicate-review effort while the researcher retains authority. This branch adds an advisory classifier and synthetic tests. It does not change matching, corpus preview, acceptance, persistence, audit events, study IDs or screening. No automated action or bulk approval is enabled.
+M3.6 aims to reduce duplicate-review effort while the researcher retains authority. The application exposes advisory classifications and reconstructed evidence in the corpus preview. It does not change matching, acceptance, persistence, audit events, study IDs or screening. No automated action or bulk approval is enabled.
 
 ## Classification contract
 
@@ -13,11 +13,11 @@ Policy version `nexus-duplicate-policy-v1` evaluates every member of a proposed 
 
 These rules are an application proposal. Existing Scholar Corpus v0.1.1 DOI groups do not currently enforce this full metadata check, so they must not be described as satisfying the M3.6 policy. Integration must address conflicts inside existing preview groups before any automatic action is enabled.
 
-## Metadata coverage before integration
+## Metadata coverage and advisory preview
 
-Synthetic RIS and NBIB parsing tests confirm that Corpus preserves the supplied venue fields and RIS TY or NBIB PT publication types, and NBIB PII in identifiers. Coverage varies by source and record. The existing application stores the complete identifier list but its matching input reconstructs records without Corpus fields and publication types. Structured Discovery preserves the complete normalized record in frozen source JSON, including venue and native type, but its current Corpus mapping passes type only and does not map venue into Corpus fields. The classifier is therefore not ready to consume the current reconstructed matching inputs for automatic or bulk actions. Integration must restore the exact fields and relevant per-record diagnostics per occurrence, validate them, and test missing fields and unsupported identifier kinds before enabling actions. Projected scalar values alone are insufficient to detect conflicting source fields. Cross-source publication type vocabularies may differ and strict comparison can route valid matches to individual review.
+Synthetic RIS and NBIB parsing tests confirm that Corpus preserves the supplied venue fields and RIS TY or NBIB PT publication types, and NBIB PII in identifiers. Coverage varies by source and record. The existing application stores the complete identifier list but its matching input reconstructs records without Corpus fields and publication types. Structured Discovery preserves the complete normalized record in frozen source JSON, including venue and native type, but its current Corpus mapping passes type only and does not map venue into Corpus fields. The advisory preview now reconstructs full uploaded records and record diagnostics from verified original bytes. It also maps the frozen Discovery venue and native type for assessment and retains the original Discovery occurrence. The existing matching and acceptance inputs remain unchanged. Projected scalar values alone are insufficient to detect conflicting source fields. Advisory assessments do not authorize actions. Cross-source publication type vocabularies may differ and strict comparison can route valid matches to individual review.
 
-Existing Corpus groups are proposals. Before acceptance, the future integration must evaluate every member of every proposed group under this policy. Conflicts and insufficient evidence must go to individual review, including conflicts inside an existing group and across a proposed transitive union. Accepted snapshots and screening bindings must never be silently changed.
+Existing Corpus groups are proposals. The advisory preview evaluates every member of each proposed group under this policy. Conflicts and insufficient evidence must go to individual review, including conflicts inside an existing group and across a proposed transitive union. Accepted snapshots and screening bindings must never be silently changed.
 
 ## Remaining implementation
 

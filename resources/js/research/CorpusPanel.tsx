@@ -338,6 +338,9 @@ export default function CorpusPanel({
                         {sources.length > 0 && <SourcesCard sources={sources} accepted={accepted} />}
 
                         {matching && <CandidateReview matching={matching} studies={studies} sourceLabels={sourceLabels} accepted={accepted} />}
+                        {!accepted && preview?.duplicate_review && (
+                            <DuplicateAssessment review={preview.duplicate_review} sourceLabels={sourceLabels} />
+                        )}
                         {studies.length > 0 ? (
                             <>
                                 <StudiesSection
@@ -1095,6 +1098,75 @@ function CandidateReview({
                         </span>
                         <button type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>
                             Next pairs
+                        </button>
+                    </div>
+                )}
+            </CardContent>
+        </Card>
+    );
+}
+
+function DuplicateAssessment({
+    review,
+    sourceLabels,
+}: {
+    review: NonNullable<CorpusPreview['duplicate_review']>;
+    sourceLabels: Map<string, string>;
+}) {
+    const [page, setPage] = useState(0);
+    const entries = [
+        ...review.groups.map((group) => ({ kind: 'Proposed group', group })),
+        ...review.candidate_components.map((group) => ({ kind: 'Connected possible duplicates', group })),
+    ];
+    const evidence = new Map(review.occurrences.map((item) => [item.ref, item]));
+    const pages = Math.max(1, Math.ceil(entries.length / 20));
+    const current = Math.min(page, pages - 1);
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Duplicate review assessment</CardTitle>
+                <CardDescription>
+                    Advisory only. Accepting the corpus still uses the groups shown above. These assessments do not
+                    change membership or resolve possible duplicates.
+                </CardDescription>
+            </CardHeader>
+            <CardContent>
+                {review.candidate_list_incomplete && (
+                    <p role="alert">The candidate list is incomplete; assessments require individual review.</p>
+                )}
+                {entries.length === 0 && <p>No proposed groups or connected candidate sets to assess.</p>}
+                {entries.slice(current * 20, current * 20 + 20).map(({ kind, group }, index) => (
+                    <details key={kind + group.members.join('/')} className="my-2 rounded border p-3">
+                        <summary>
+                            {kind} {current * 20 + index + 1} · {group.disposition.replaceAll('_', ' ')}
+                        </summary>
+                        <p>{group.reason}</p>
+                        <ul>
+                            {group.members.map((ref) => {
+                                const item = evidence.get(ref);
+                                return (
+                                    <li key={ref}>
+                                        {item
+                                            ? (sourceLabels.get(item.source_id) ?? item.source_name) +
+                                              ' · record ' +
+                                              item.position
+                                            : 'Source record unavailable'}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </details>
+                ))}
+                {pages > 1 && (
+                    <div className="flex gap-3">
+                        <button type="button" disabled={current === 0} onClick={() => setPage(current - 1)}>
+                            Previous assessments
+                        </button>
+                        <span>
+                            Page {current + 1} of {pages}
+                        </span>
+                        <button type="button" disabled={current === pages - 1} onClick={() => setPage(current + 1)}>
+                            Next assessments
                         </button>
                     </div>
                 )}
