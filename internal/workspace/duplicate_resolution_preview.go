@@ -47,7 +47,7 @@ func decisionBoundDigest(base string, history []DuplicateDecision) string {
 		Base      string   `json:"base"`
 		Decisions []string `json:"decisions"`
 	}{base, ids})
-	return digest(raw)
+	return "sha256:" + digest(raw)
 }
 
 func projectDuplicateDecisions(studies []CorpusStudy, history []DuplicateDecision) (DecisionResolutionPreview, error) {

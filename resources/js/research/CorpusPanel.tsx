@@ -159,6 +159,7 @@ export default function CorpusPanel({
     const [message, setMessage] = useState('');
     const [loading, setLoading] = useState(true);
     const [stageOpen, setStageOpen] = useState(false);
+    const [decisionEditorEpoch, setDecisionEditorEpoch] = useState(0);
     const acceptKey = useRef<{ digest: string; value: string } | null>(null);
     const decisionKey = useRef<{ body: string; value: string } | null>(null);
     const hasLoaded = useRef(false);
@@ -247,26 +248,34 @@ export default function CorpusPanel({
         }
     }
 
-    async function decide(input: {
-        members: string[];
-        action: string;
-        representative?: string;
-        field_sources?: Record<string, string>;
-        supersedes_id?: string;
-        rationale: string;
-    }) {
+    async function decide(
+        observedDigest: string,
+        input: {
+            members: string[];
+            action: string;
+            representative?: string;
+            field_sources?: Record<string, string>;
+            supersedes_id?: string;
+            rationale: string;
+        },
+    ) {
         if (!preview) return;
-        const body = JSON.stringify({ ...input, preview_digest: preview.preview_digest });
+        const body = JSON.stringify({ ...input, preview_digest: observedDigest });
         if (decisionKey.current?.body !== body) decisionKey.current = { body, value: key() };
         setBusy('decision');
         setMessage('');
         try {
             await request(`${corpusPath}/duplicate-decisions`, 'POST', body, decisionKey.current.value);
             decisionKey.current = null;
+            setDecisionEditorEpoch((value) => value + 1);
             await reload();
         } catch (e) {
             setMessage((e as Error).message);
-            if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') await reload();
+            if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') {
+                decisionKey.current = null;
+                setDecisionEditorEpoch((value) => value + 1);
+                await reload();
+            }
         } finally {
             setBusy('');
         }
@@ -393,12 +402,13 @@ export default function CorpusPanel({
                         )}
                         {!accepted && preview?.decision_resolution && preview.duplicate_review && (
                             <DecisionPreview
+                                key={`${preview.preview_digest}/${decisionEditorEpoch}`}
                                 resolution={preview.decision_resolution}
                                 review={preview.duplicate_review}
                                 studies={studies}
                                 sourceLabels={sourceLabels}
                                 disabled={disabled || busy !== ''}
-                                onDecide={(input) => void decide(input)}
+                                onDecide={(input) => void decide(preview.preview_digest, input)}
                             />
                         )}
                         {studies.length > 0 ? (
@@ -501,11 +511,14 @@ function DecisionPreview({
     const [page, setPage] = useState(0);
     const [choicePage, setChoicePage] = useState(0);
     const [selected, setSelected] = useState('');
-    const [action, setAction] = useState('keep_separate');
+    const [action, setAction] = useState('');
     const [representative, setRepresentative] = useState('');
     const [rationale, setRationale] = useState('');
+    const [undoTarget, setUndoTarget] = useState('');
+    const [undoRationale, setUndoRationale] = useState('');
     const [fieldSources, setFieldSources] = useState<Record<string, string>>({});
     const records = new Map(studies.flatMap((study) => study.records).map((record) => [record.occurrence_ref, record]));
+    const evidence = new Map(review.occurrences.map((item) => [item.ref, item.available_fields ?? {}]));
     const choices = Array.from(
         new Map(
             [...review.groups, ...review.candidate_components]
@@ -523,7 +536,7 @@ function DecisionPreview({
     function label(ref: string) {
         const record = records.get(ref);
         return record
-            ? `${sourceLabels.get(record.source_id) ?? 'Source'} · record ${record.position} · ${record.title || '(no title)'}`
+            ? `${sourceLabels.get(record.source_id) ?? 'Source'} · record ${record.position} · ${record.title || '(no title)'} · source ${record.source_id}`
             : ref;
     }
     function head(members: string[]) {
@@ -553,21 +566,48 @@ function DecisionPreview({
                         <strong>{decision.action === 'confirm' ? 'Confirm together' : 'Keep separate'}</strong> ·{' '}
                         {decision.actor} · {decision.rationale}
                         <div>{decision.members.map(label).join('; ')}</div>
+                        {decision.representative && <div>Preferred record: {label(decision.representative)}</div>}
+                        {Object.entries(decision.field_sources ?? {}).map(([field, ref]) => (
+                            <div key={field}>
+                                {field}: {label(ref)} — {evidence.get(ref)?.[field] ?? 'Unavailable'}
+                            </div>
+                        ))}
                         <Button
                             size="sm"
                             variant="outline"
-                            disabled={disabled || !rationale.trim()}
-                            onClick={() =>
-                                onDecide({
-                                    members: decision.members,
-                                    action: 'undo',
-                                    supersedes_id: decision.head_id,
-                                    rationale,
-                                })
-                            }
+                            disabled={disabled}
+                            onClick={() => {
+                                setUndoTarget(decision.id);
+                                setUndoRationale('');
+                            }}
                         >
                             Undo decision
                         </Button>
+                        {undoTarget === decision.id && (
+                            <div>
+                                <FieldLabel htmlFor="undo-rationale">Reason for undo</FieldLabel>
+                                <Input
+                                    id="undo-rationale"
+                                    value={undoRationale}
+                                    onChange={(e) => setUndoRationale(e.target.value)}
+                                    maxLength={1000}
+                                />
+                                <Button
+                                    size="sm"
+                                    disabled={disabled || !undoRationale.trim()}
+                                    onClick={() =>
+                                        onDecide({
+                                            members: decision.members,
+                                            action: 'undo',
+                                            supersedes_id: decision.head_id,
+                                            rationale: undoRationale,
+                                        })
+                                    }
+                                >
+                                    Confirm undo
+                                </Button>
+                            </div>
+                        )}
                     </div>
                 ))}
                 {changed.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((item, index) => (
@@ -612,6 +652,10 @@ function DecisionPreview({
                             value={selected}
                             onChange={(e) => {
                                 setSelected(e.target.value);
+                                setAction('');
+                                setRationale('');
+                                setUndoTarget('');
+                                setUndoRationale('');
                                 setRepresentative('');
                                 setFieldSources({});
                             }}
@@ -634,6 +678,8 @@ function DecisionPreview({
                                     onClick={() => {
                                         setChoicePage(currentChoicePage - 1);
                                         setSelected('');
+                                        setRationale('');
+                                        setAction('');
                                     }}
                                 >
                                     Previous groups
@@ -655,7 +701,17 @@ function DecisionPreview({
                             </div>
                         )}
                         <FieldLabel htmlFor="decision-action">Decision</FieldLabel>
-                        <select id="decision-action" value={action} onChange={(e) => setAction(e.target.value)}>
+                        <select
+                            id="decision-action"
+                            value={action}
+                            onChange={(e) => {
+                                setAction(e.target.value);
+                                setRationale('');
+                                setRepresentative('');
+                                setFieldSources({});
+                            }}
+                        >
+                            <option value="">Choose a decision</option>
                             <option value="keep_separate">Keep separate</option>
                             <option value="confirm">Confirm together</option>
                         </select>
@@ -690,11 +746,13 @@ function DecisionPreview({
                                             }
                                         >
                                             <option value="">No selection</option>
-                                            {group.members.map((ref) => (
-                                                <option key={ref} value={ref}>
-                                                    {label(ref)}
-                                                </option>
-                                            ))}
+                                            {group.members
+                                                .filter((ref) => evidence.get(ref)?.[field] !== undefined)
+                                                .map((ref) => (
+                                                    <option key={ref} value={ref}>
+                                                        {label(ref)} — {evidence.get(ref)?.[field]}
+                                                    </option>
+                                                ))}
                                         </select>
                                     </div>
                                 ))}
@@ -702,7 +760,7 @@ function DecisionPreview({
                         )}
                     </>
                 )}
-                <FieldLabel htmlFor="decision-rationale">Reason for decision or undo</FieldLabel>
+                <FieldLabel htmlFor="decision-rationale">Reason for decision</FieldLabel>
                 <Input
                     id="decision-rationale"
                     value={rationale}
@@ -711,7 +769,7 @@ function DecisionPreview({
                 />
                 {group && (
                     <Button
-                        disabled={disabled || !rationale.trim() || (action === 'confirm' && !representative)}
+                        disabled={disabled || !action || !rationale.trim() || (action === 'confirm' && !representative)}
                         onClick={() =>
                             onDecide({
                                 members: group.members,

@@ -250,6 +250,7 @@ export type DuplicateReviewPreview = {
         source_format: string;
         position: number;
         record: unknown;
+        available_fields: Record<string, string>;
         diagnostics: unknown[];
         discovery?: unknown;
     }[];
@@ -274,6 +275,8 @@ export type DecisionResolutionPreview = {
         timestamp: string;
         rationale: string;
         rule_version: string;
+        representative?: string;
+        field_sources?: Record<string, string>;
     }[];
 };
 export type CorpusPreview = CorpusMatching & {

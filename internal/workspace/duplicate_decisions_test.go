@@ -25,6 +25,9 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(before.PreviewDigest, "sha256:") {
+		t.Fatalf("preview digest format: %s", before.PreviewDigest)
+	}
 	group := before.DuplicateReview.Groups[0]
 	input := DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "confirm", Representative: group.Members[0], FieldSources: map[string]string{"title": group.Members[0]}, Rationale: "Same work"}
 	event, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", input)
@@ -81,6 +84,9 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 		p, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if !strings.HasPrefix(p.PreviewDigest, "sha256:") {
+			t.Fatalf("preview digest format: %s", p.PreviewDigest)
 		}
 		return p.PreviewDigest
 	}
@@ -149,7 +155,7 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 		t.Fatalf("reopened history %+v %v", persisted, err)
 	}
 	after, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
-	if err != nil || after.PreviewDigest == before.PreviewDigest {
+	if err != nil || !strings.HasPrefix(after.PreviewDigest, "sha256:") || after.PreviewDigest == before.PreviewDigest {
 		t.Fatalf("preview changed %v", err)
 	}
 	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accepted", after.PreviewDigest)
