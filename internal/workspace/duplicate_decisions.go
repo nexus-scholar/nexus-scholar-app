@@ -194,6 +194,31 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
+	event, err := buildDuplicateDecision(actor, reviewID, protocol, input, preview, assessment, history)
+	if err != nil {
+		return DuplicateDecision{}, err
+	}
+	payloadRaw, err := json.Marshal(event)
+	if err != nil {
+		return DuplicateDecision{}, err
+	}
+	var payload map[string]any
+	if json.Unmarshal(payloadRaw, &payload) != nil {
+		return DuplicateDecision{}, ErrUnavailable
+	}
+	if err = appendWorkspaceAudit(ctx, tx, workspaceID, actor, "duplicate_decision", event.ID, "duplicate_decision", payload); err != nil {
+		return DuplicateDecision{}, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_requests(actor,operation,request_key,request_hash,snapshot_id,response) VALUES(?,'duplicate_decision',?,?,NULL,?)`, actor, key, requestHash, payloadRaw); err != nil {
+		return DuplicateDecision{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return DuplicateDecision{}, err
+	}
+	return event, nil
+}
+
+func buildDuplicateDecision(actor, reviewID, protocol string, input DuplicateDecisionInput, preview CorpusPreview, assessment *DuplicateReviewPreview, history []DuplicateDecision) (DuplicateDecision, error) {
 	var group *DuplicateReviewGroup
 	for _, candidate := range append(append([]DuplicateReviewGroup{}, assessment.Groups...), assessment.CandidateComponents...) {
 		if reflect.DeepEqual(candidate.Members, input.Members) {
@@ -325,23 +350,6 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 		if !duplicateFieldPresent(field, evidence[ref]) {
 			return DuplicateDecision{}, &CorpusInvalid{Field: "field_sources", Message: "selected source does not contain the field"}
 		}
-	}
-	payloadRaw, err := json.Marshal(event)
-	if err != nil {
-		return DuplicateDecision{}, err
-	}
-	var payload map[string]any
-	if json.Unmarshal(payloadRaw, &payload) != nil {
-		return DuplicateDecision{}, ErrUnavailable
-	}
-	if err = appendWorkspaceAudit(ctx, tx, workspaceID, actor, "duplicate_decision", id, "duplicate_decision", payload); err != nil {
-		return DuplicateDecision{}, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO corpus_requests(actor,operation,request_key,request_hash,snapshot_id,response) VALUES(?,'duplicate_decision',?,?,NULL,?)`, actor, key, requestHash, payloadRaw); err != nil {
-		return DuplicateDecision{}, err
-	}
-	if err = tx.Commit(); err != nil {
-		return DuplicateDecision{}, err
 	}
 	return event, nil
 }

@@ -42,6 +42,8 @@ Discovery staging freezes the ordered normalized records as JSON. Each occurrenc
 
 The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate unless a researcher explicitly groups them. The limit of 10,000 applies only to suggestions. Before acceptance, inspect possible duplicates, source records and identifier conflicts. Individual decisions change the proposed grouping; unresolved overlaps, changed evidence and unsafe proposed groups block acceptance until reviewed. For unselected fields, the preferred record is the fallback, shown with its source in the preview. Acceptance freezes the grouping and field provenance; existing snapshots and screening votes are unchanged.
 
+Batch review offers only complete, non-overlapping groups with consistent evidence. Inspect the records, select groups, choose a preferred record for each and give a rationale before approving; approval is explicit and limited to 50 groups at a time. Excluded groups remain available for individual review. Before acceptance, an unchanged batch can be undone as a whole; if any of its decisions has changed, review and undo those decisions individually. Batch actions and reversals are recorded in the decision history.
+
 Use a fresh workspace for this version. Workspace schema 13 adds a distinct Discovery source format. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
 
 ~~~powershell
