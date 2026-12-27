@@ -266,6 +266,14 @@ func addChangedEvidenceConflicts(projection *DecisionResolutionPreview, assessme
 		}
 	}
 	candidateIndex := indexDuplicateCandidates(matching.Candidates)
+	occurrences := make(map[string]DuplicateOccurrenceEvidence, len(assessment.Occurrences))
+	duplicateRefs := map[string]bool{}
+	for _, item := range assessment.Occurrences {
+		if _, exists := occurrences[item.Ref]; exists {
+			duplicateRefs[item.Ref] = true
+		}
+		occurrences[item.Ref] = item
+	}
 	for _, active := range projection.Decisions {
 		if blocked[active.ID] {
 			continue
@@ -278,6 +286,37 @@ func addChangedEvidenceConflicts(projection *DecisionResolutionPreview, assessme
 		key, _ := json.Marshal(active.Members)
 		current := byMembers[string(key)]
 		changed := current == nil || event.RuleVersion != assessment.RuleVersion || event.ParserVersion != corpusParserVersion || event.ProtocolFingerprint != protocol || laterSources[event.ID]
+		if !changed {
+			relevant := map[string]bool{}
+			for _, ref := range event.Members {
+				relevant[ref] = true
+			}
+			if event.Connected != nil {
+				for _, ref := range event.Connected.Members {
+					relevant[ref] = true
+				}
+			}
+			seen := map[string]bool{}
+			for _, source := range event.Sources {
+				item, exists := occurrences[source.Ref]
+				if !relevant[source.Ref] || seen[source.Ref] || !exists || duplicateRefs[source.Ref] || source.SourceID == "" || source.SourceFormat == "" || source.Position < 1 || source.SourceSHA256 == "" || source.SourceSHA256 != item.SourceSHA256 || source.SourceID != item.SourceID || source.SourceName != item.SourceName || source.SourceFormat != item.SourceFormat || source.Position != item.Position {
+					changed = true
+					break
+				}
+				if item.Discovery == nil {
+					changed = source.DiscoveryRunID != "" || source.DiscoveryOrdinal != nil
+				} else {
+					changed = source.DiscoveryRunID != item.Discovery.RunID || source.DiscoveryOrdinal == nil || *source.DiscoveryOrdinal != item.Discovery.Ordinal
+				}
+				if changed {
+					break
+				}
+				seen[source.Ref] = true
+			}
+			if len(seen) != len(relevant) {
+				changed = true
+			}
+		}
 		if !changed && event.CandidateDigest != "" {
 			refs := append([]string(nil), event.Members...)
 			if event.Connected != nil {
