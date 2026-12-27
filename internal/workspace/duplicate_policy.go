@@ -36,10 +36,15 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 	var authors []string
 	var year int
 	allDOI := true
+	ambiguousSourceAuthors := false
 	for i, r := range records {
 		if reason := duplicateFieldConflict(r); reason != "" {
-			result.Reason = reason
-			return result
+			if reason == "compatible initials; identity remains ambiguous" {
+				ambiguousSourceAuthors = true
+			} else {
+				result.Reason = reason
+				return result
+			}
 		}
 		name := foldDuplicateValue(r.Title)
 		if len(r.Authors) == 0 || r.Year == nil {
@@ -135,6 +140,10 @@ func classifyDuplicateGroup(records []corpus.Record) duplicateAssessment {
 		if recordDOI == "" {
 			allDOI = false
 		}
+	}
+	if ambiguousSourceAuthors {
+		result.Reason = "compatible initials; identity remains ambiguous"
+		return result
 	}
 	if allDOI {
 		result.Disposition = DuplicateAutomatic

@@ -229,6 +229,8 @@ export type CorpusMatching = {
     }[];
 };
 export type DuplicateReviewGroup = {
+    connected_component?: number;
+    author_conflicts?: { ref: string; authors: string[] }[];
     members: string[];
     disposition: 'automatic_eligible' | 'bulk_review_eligible' | 'individual_review';
     reason: string;

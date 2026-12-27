@@ -282,3 +282,34 @@ func TestAdvisoryIdentifierConflictsRetainAllSources(t *testing.T) {
 		t.Fatalf("lost identifier evidence: %+v", conflicts)
 	}
 }
+func TestDuplicatePolicyChecksExpandedNamesBeforeInitialAmbiguity(t *testing.T) {
+	makeRecord := func(name string) corpus.Record {
+		input := "PMID- 123\nTI  - Study\nFAU - Lee, " + name + "\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n"
+		parsed, err := corpus.Parse("test.nbib", []byte(input))
+		if err != nil || len(parsed.Records) != 1 {
+			t.Fatal(err)
+		}
+		return parsed.Records[0]
+	}
+	jane, john := makeRecord("Jane"), makeRecord("John")
+	if got := classifyDuplicateGroup([]corpus.Record{jane, john}); got.Disposition != DuplicateIndividualReview || got.Reason != "different author lists" {
+		t.Fatalf("expanded conflict: %+v", got)
+	}
+	if got := classifyDuplicateGroup([]corpus.Record{jane, jane}); got.Disposition != DuplicateIndividualReview || got.Reason != "compatible initials; identity remains ambiguous" {
+		t.Fatalf("matching names: %+v", got)
+	}
+}
+func TestBlockDuplicateGroupRemovesEligibilityAndPrioritizesBlockingReason(t *testing.T) {
+	for _, disposition := range []DuplicateDisposition{DuplicateAutomatic, DuplicateBulkReview} {
+		group := DuplicateReviewGroup{Disposition: disposition, Reason: "eligible", Reasons: []string{"eligible"}}
+		blockDuplicateGroup(&group, "identifier conflict")
+		if group.Reason != "identifier conflict" || len(group.Reasons) != 1 || group.Reasons[0] != "identifier conflict" || group.Disposition != DuplicateIndividualReview {
+			t.Fatalf("stale eligibility: %+v", group)
+		}
+	}
+	group := DuplicateReviewGroup{Disposition: DuplicateIndividualReview, Reason: "missing year", Reasons: []string{"missing year"}}
+	blockDuplicateGroup(&group, "identifier conflict")
+	if len(group.Reasons) != 2 || group.Reasons[0] != "identifier conflict" || group.Reasons[1] != "missing year" {
+		t.Fatalf("lost blocking details: %+v", group)
+	}
+}

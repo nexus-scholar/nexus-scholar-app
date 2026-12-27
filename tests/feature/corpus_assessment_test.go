@@ -165,6 +165,23 @@ func TestCorpusPreviewDowngradesGroupConnectedToConflict(t *testing.T) {
 	if len(preview.DuplicateReview.Groups) != 1 || preview.DuplicateReview.Groups[0].Disposition != workspace.DuplicateIndividualReview {
 		t.Fatalf("proposed group escaped conflict: %+v", preview.DuplicateReview.Groups)
 	}
+	group := preview.DuplicateReview.Groups[0]
+	component := preview.DuplicateReview.CandidateComponents[0]
+	if len(group.IdentifierConflicts) != 0 {
+		t.Fatalf("component evidence duplicated onto group: %+v", group.IdentifierConflicts)
+	}
+	if group.ConnectedComponent == nil || *group.ConnectedComponent != 0 {
+		t.Fatalf("missing component link: %+v", group)
+	}
+	if len(group.Reasons) == 0 || group.Reasons[0] != group.Reason || strings.Contains(strings.ToLower(strings.Join(group.Reasons, " ")), "identical validated doi") {
+		t.Fatalf("stale group reason: %+v", group)
+	}
+	if len(component.Reasons) == 0 || component.Reasons[0] != component.Reason || strings.Contains(strings.ToLower(strings.Join(component.Reasons, " ")), "require researcher approval") {
+		t.Fatalf("stale component reason: %+v", component)
+	}
+	if len(component.IdentifierConflicts) != 1 || len(component.IdentifierConflicts[0].Values) != 3 {
+		t.Fatalf("component provenance: %+v", component.IdentifierConflicts)
+	}
 	if len(preview.DuplicateReview.CandidateComponents) != 1 || len(preview.DuplicateReview.CandidateComponents[0].Members) != 4 {
 		t.Fatalf("component: %+v", preview.DuplicateReview.CandidateComponents)
 	}
@@ -416,5 +433,42 @@ func TestCorpusPreviewRetainsConflictsAlongsideDiagnostics(t *testing.T) {
 	}
 	if !foundDiagnostic || !foundConflict {
 		t.Fatalf("reasons %+v", group.Reasons)
+	}
+}
+func TestCorpusPreviewExposesConflictingExpandedNames(t *testing.T) {
+	ctx := context.Background()
+	store, err := workspace.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	actor, err := store.LocalActor(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := store.Create(ctx, actor, "authors", "Synthetic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, _, _ := confirmedReviewForCorpus(t, store, actor, ws.ID, "authors")
+	record := func(name string) string {
+		return "PMID- 123\nTI  - Study\nFAU - Lee, " + name + "\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n"
+	}
+	source, err := store.StageSource(ctx, actor, ws.ID, review, "stage", "Names", "authors.nbib", []byte(record("Jane")+record("John")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := store.PreviewCorpus(ctx, actor, ws.ID, review)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.DuplicateReview.Groups) != 1 {
+		t.Fatalf("groups: %+v", preview.DuplicateReview)
+	}
+	group := preview.DuplicateReview.Groups[0]
+	if group.Disposition != workspace.DuplicateIndividualReview || group.Reason != "different author lists" || len(group.AuthorConflicts) != 2 ||
+		group.AuthorConflicts[0].Ref != source.Records[0].OccurrenceRef || group.AuthorConflicts[0].Authors[0] != "Lee, Jane" ||
+		group.AuthorConflicts[1].Ref != source.Records[1].OccurrenceRef || group.AuthorConflicts[1].Authors[0] != "Lee, John" {
+		t.Fatalf("author evidence: %+v", group)
 	}
 }

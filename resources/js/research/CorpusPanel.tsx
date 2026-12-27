@@ -1114,13 +1114,23 @@ function DuplicateAssessment({
     sourceLabels: Map<string, string>;
 }) {
     const [page, setPage] = useState(0);
+    const [targetComponent, setTargetComponent] = useState<number | null>(null);
     const entries = [
-        ...review.groups.map((group) => ({ kind: 'Proposed group', group })),
-        ...review.candidate_components.map((group) => ({ kind: 'Connected possible duplicates', group })),
+        ...review.groups.map((group, ordinal) => ({ kind: 'Proposed group', group, ordinal })),
+        ...review.candidate_components.map((group, ordinal) => ({ kind: 'Connected possible duplicates', group, ordinal })),
     ];
     const evidence = new Map(review.occurrences.map((item) => [item.ref, item]));
     const pages = Math.max(1, Math.ceil(entries.length / 20));
     const current = Math.min(page, pages - 1);
+    useEffect(() => {
+        if (targetComponent === null) return;
+        const detail = document.getElementById('duplicate-component-' + targetComponent) as HTMLDetailsElement | null;
+        if (detail) {
+            detail.open = true;
+            detail.scrollIntoView({ block: 'nearest' });
+            setTargetComponent(null);
+        }
+    }, [current, targetComponent]);
     return (
         <Card>
             <CardHeader>
@@ -1142,19 +1152,42 @@ function DuplicateAssessment({
                     <p role="alert">The candidate list is incomplete; assessments require individual review.</p>
                 )}
                 {entries.length === 0 && <p>No proposed groups or connected candidate sets to assess.</p>}
-                {entries.slice(current * 20, current * 20 + 20).map(({ kind, group }, index) => (
-                    <details key={kind + group.members.join('/')} className="my-2 rounded border p-3">
+                {entries.slice(current * 20, current * 20 + 20).map(({ kind, group, ordinal }) => (
+                    <details id={kind === 'Connected possible duplicates' ? 'duplicate-component-' + ordinal : undefined} key={kind + group.members.join('/')} className="my-2 rounded border p-3">
                         <summary>
-                            {kind} {current * 20 + index + 1} · {group.disposition.replaceAll('_', ' ')}
+                            {kind} {ordinal + 1} · {group.disposition.replaceAll('_', ' ')}
                         </summary>
                         <ul>
                             {group.reasons.map((reason, i) => (
                                 <li key={i}>{reason}</li>
                             ))}
                         </ul>
+                        {group.connected_component !== undefined && (
+                            <Button variant="outline" onClick={() => {
+                                const index = group.connected_component!;
+                                setPage(Math.floor((review.groups.length + index) / 20));
+                                setTargetComponent(index);
+                            }}>
+                                View connected possible duplicates {group.connected_component + 1}
+                            </Button>
+                        )}
                         {group.notes.map((note, i) => (
                             <p key={i}>{note}</p>
                         ))}
+                        {(group.author_conflicts?.length ?? 0) > 0 && (
+                            <div>
+                                <p>Different author lists across records</p>
+                                <ul>
+                                    {group.author_conflicts!.map((value) => {
+                                        const source = evidence.get(value.ref);
+                                        const label = source
+                                            ? (sourceLabels.get(source.source_id) ?? source.source_name) + ' · record ' + source.position
+                                            : 'Source record unavailable';
+                                        return <li key={value.ref}>{label}: {value.authors.join(', ')}</li>;
+                                    })}
+                                </ul>
+                            </div>
+                        )}
                         {group.identifier_conflicts.map((conflict) => (
                             <div key={conflict.kind}>
                                 <p>Conflicting {conflict.kind.toUpperCase()}</p>

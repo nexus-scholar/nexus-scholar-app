@@ -40,6 +40,8 @@ type DuplicateOccurrenceEvidence struct {
 }
 
 type DuplicateReviewGroup struct {
+	AuthorConflicts     []DuplicateAuthorEvidence     `json:"author_conflicts,omitempty"`
+	ConnectedComponent  *int                          `json:"connected_component,omitempty"`
 	Members             []string                      `json:"members"`
 	Disposition         DuplicateDisposition          `json:"disposition"`
 	Reason              string                        `json:"reason"`
@@ -47,6 +49,11 @@ type DuplicateReviewGroup struct {
 	Reasons             []string                      `json:"reasons"`
 	IdentifierConflicts []DuplicateIdentifierConflict `json:"identifier_conflicts"`
 }
+type DuplicateAuthorEvidence struct {
+	Ref     string   `json:"ref"`
+	Authors []string `json:"authors"`
+}
+
 type DuplicateIdentifierValue struct {
 	Ref   string `json:"ref"`
 	Value string `json:"value"`
@@ -220,11 +227,19 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			reasons = append(reasons, "candidate list truncated; connected evidence is incomplete")
 		}
 		a := classifyDuplicateGroup(records)
+		authorConflicts := []DuplicateAuthorEvidence{}
+		if a.Reason == "different author lists" || a.Reason == "first authors differ across records" {
+			for _, ref := range members {
+				if e, ok := byRef[ref]; ok {
+					authorConflicts = append(authorConflicts, DuplicateAuthorEvidence{Ref: ref, Authors: e.Record.Authors})
+				}
+			}
+		}
 		if a.Disposition == DuplicateIndividualReview && !containsDuplicateReason(reasons, a.Reason) {
 			reasons = append(reasons, a.Reason)
 		}
 		if len(reasons) > 0 {
-			return DuplicateReviewGroup{Members: members, Disposition: DuplicateIndividualReview, Reason: reasons[0], Reasons: reasons, Notes: notes, IdentifierConflicts: conflicts}
+			return DuplicateReviewGroup{Members: members, Disposition: DuplicateIndividualReview, Reason: reasons[0], Reasons: reasons, Notes: notes, IdentifierConflicts: conflicts, AuthorConflicts: authorConflicts}
 		}
 		return DuplicateReviewGroup{Members: members, Disposition: a.Disposition, Reason: a.Reason, Reasons: []string{a.Reason}, Notes: notes, IdentifierConflicts: conflicts}
 	}
@@ -292,33 +307,46 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 	for _, k := range keys {
 		entry := classify(components[k], preview.CandidatesTruncated)
 		if componentConflict[k] {
-			entry.Disposition = DuplicateIndividualReview
-			entry.Reason = "candidate identifier conflicts require individual review"
-			if !containsDuplicateReason(entry.Reasons, entry.Reason) {
-				entry.Reasons = append(entry.Reasons, entry.Reason)
-			}
+			blockDuplicateGroup(&entry, "candidate identifier conflicts require individual review")
 		}
 		result.CandidateComponents = append(result.CandidateComponents, entry)
 	}
 	// A conflict or uncertainty in a connected candidate component also
 	// prevents automatic eligibility for a proposed group inside it.
-	componentByRef := map[string]DuplicateReviewGroup{}
-	for _, component := range result.CandidateComponents {
+	componentByRef := map[string]int{}
+	for i, component := range result.CandidateComponents {
 		for _, ref := range component.Members {
-			componentByRef[ref] = component
+			componentByRef[ref] = i
 		}
 	}
 	for i, group := range result.Groups {
 		for _, ref := range group.Members {
-			if component, ok := componentByRef[ref]; ok && component.Disposition == DuplicateIndividualReview {
-				result.Groups[i].Disposition = DuplicateIndividualReview
-				result.Groups[i].Reason = "connected candidate set requires individual review: " + component.Reason
-				result.Groups[i].Reasons = append(result.Groups[i].Reasons, result.Groups[i].Reason)
+			if index, ok := componentByRef[ref]; ok && result.CandidateComponents[index].Disposition == DuplicateIndividualReview {
+				component := result.CandidateComponents[index]
+				result.Groups[i].ConnectedComponent = new(int)
+				*result.Groups[i].ConnectedComponent = index
+				blockDuplicateGroup(&result.Groups[i], "connected candidate set requires individual review: "+component.Reason)
 				break
 			}
 		}
 	}
 	return result, nil
+}
+
+// Remove eligibility claims when a later check blocks an assessment.
+func blockDuplicateGroup(group *DuplicateReviewGroup, reason string) {
+	previous := group.Reasons
+	if group.Disposition != DuplicateIndividualReview {
+		previous = nil
+	}
+	group.Disposition = DuplicateIndividualReview
+	group.Reason = reason
+	group.Reasons = []string{reason}
+	for _, other := range previous {
+		if !containsDuplicateReason(group.Reasons, other) {
+			group.Reasons = append(group.Reasons, other)
+		}
+	}
 }
 
 func containsDuplicateReason(reasons []string, value string) bool {

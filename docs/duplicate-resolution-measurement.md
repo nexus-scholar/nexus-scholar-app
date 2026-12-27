@@ -36,7 +36,8 @@ The baseline was rerun from application commit `0a1fa3e677e7522028bd2514dc381deb
 | Automatic-eligible groups | 0 | 0 |
 | Bulk-review-eligible groups | 0 | 0 |
 | Primary reason, literal source author lists differ | 80 | 53 |
-| Primary reason, compatible initials but ambiguous identity | 0 | 26 |
+| Primary reason, author lists differ across records | 0 | 26 |
+| Primary reason, compatible initials but ambiguous identity | 0 | 0 |
 | Primary reason, conflicting PII | 0 | 2 |
 | Primary reason, RIS abstract continuation diagnostic | 1 | 0 |
 
@@ -44,4 +45,4 @@ Primary reasons are mutually exclusive reporting categories. V2 also reports all
 
 Across 440 occurrences, 0 had missing or conflicting venue, 5 had missing or conflicting publication type, 0 had missing authors and 0 had missing year under the current checks. These are occurrence-level counts and can overlap. The preview retained 1 record-level abstract-continuation recovery diagnostic and 100 other record-level diagnostics. Only the specifically recognized abstract-continuation diagnostic is non-blocking. All other and unknown diagnostics still require individual review.
 
-Both AU and FAU lists occurred in 104 of 104 PubMed records and differed literally in all 104. V2 recognizes a narrow ASCII surname and initials pattern as compatible but explicitly ambiguous, rather than treating it as person identity. It does not upgrade such records for automatic or bulk action. The 26 figure counts proposed groups whose primary reason was that ambiguity, not 26 independently adjudicated correct matches. These files contain no labeled truth, so there is no measured false-merge rate, recall, researcher effort or time saving.
+Both AU and FAU lists occurred in 104 of 104 PubMed records and differed literally in all 104. V2 recognizes a narrow ASCII surname and initials pattern as compatible but explicitly ambiguous, rather than treating it as person identity. It does not upgrade such records for automatic or bulk action. The 26 groups whose primary reason is now author-list differences across records were previously reported as initials ambiguity before the additional group-level comparison. These are comparisons of recorded names, not independently adjudicated identity judgments. These files contain no labeled truth, so there is no measured false-merge rate, recall, researcher effort or time saving.
