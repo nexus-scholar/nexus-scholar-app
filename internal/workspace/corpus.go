@@ -82,7 +82,8 @@ type CorpusStudy struct {
 }
 
 type CorpusPreview struct {
-	DuplicateReview *DuplicateReviewPreview `json:"duplicate_review,omitempty"`
+	DecisionResolution *DecisionResolutionPreview `json:"decision_resolution,omitempty"`
+	DuplicateReview    *DuplicateReviewPreview    `json:"duplicate_review,omitempty"`
 	CorpusMatching
 	PreviewDigest string        `json:"preview_digest"`
 	RecordCount   int           `json:"record_count"`
@@ -549,6 +550,16 @@ func (s *Store) PreviewCorpus(ctx context.Context, actor, workspaceID, reviewID 
 	if err != nil {
 		return CorpusPreview{}, err
 	}
+	history, err := readDuplicateDecisions(ctx, tx, reviewID)
+	if err != nil {
+		return CorpusPreview{}, err
+	}
+	preview.PreviewDigest = decisionBoundDigest(preview.PreviewDigest, history)
+	resolution, err := projectDuplicateDecisions(preview.Studies, history)
+	if err != nil {
+		return CorpusPreview{}, err
+	}
+	preview.DecisionResolution = &resolution
 	preview.DuplicateReview, err = assessPreview(ctx, tx, reviewID, rows, preview)
 	if err != nil {
 		return CorpusPreview{}, err
@@ -748,12 +759,12 @@ func (s *Store) AcceptCorpus(ctx context.Context, actor, workspaceID, reviewID, 
 	if err != nil {
 		return CorpusSnapshot{}, err
 	}
-	if preview.PreviewDigest != previewDigest {
-		return CorpusSnapshot{}, ErrCorpusPreviewStale
-	}
 	decisions, err := readDuplicateDecisions(ctx, tx, reviewID)
 	if err != nil {
 		return CorpusSnapshot{}, err
+	}
+	if decisionBoundDigest(preview.PreviewDigest, decisions) != previewDigest {
+		return CorpusSnapshot{}, ErrCorpusPreviewStale
 	}
 	states, err := duplicateDecisionStates(decisions)
 	if err != nil {

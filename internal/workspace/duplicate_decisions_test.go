@@ -25,6 +25,9 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.HasPrefix(before.PreviewDigest, "sha256:") {
+		t.Fatalf("preview digest format: %s", before.PreviewDigest)
+	}
 	group := before.DuplicateReview.Groups[0]
 	input := DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "confirm", Representative: group.Members[0], FieldSources: map[string]string{"title": group.Members[0]}, Rationale: "Same work"}
 	event, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", input)
@@ -69,10 +72,29 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if err != nil || len(history) != 1 {
 		t.Fatalf("history %v %v", history, err)
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "blocked", before.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
+	staleEdit := input
+	staleEdit.SupersedesID = event.ID
+	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "old-edit", staleEdit); !errors.Is(err, ErrCorpusPreviewStale) {
+		t.Fatalf("decision did not stale edit: %v", err)
+	}
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "old-view", before.PreviewDigest); !errors.Is(err, ErrCorpusPreviewStale) {
+		t.Fatalf("decision did not stale preview: %v", err)
+	}
+	currentDigest := func() string {
+		p, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(p.PreviewDigest, "sha256:") {
+			t.Fatalf("preview digest format: %s", p.PreviewDigest)
+		}
+		return p.PreviewDigest
+	}
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "blocked", currentDigest()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
 		t.Fatalf("unapplied decision allowed acceptance: %v", err)
 	}
 	bad := input
+	bad.PreviewDigest = currentDigest()
 	bad.SupersedesID = event.ID
 	bad.FieldSources = map[string]string{"abstract": group.Members[0]}
 	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "bad-field", bad); err == nil {
@@ -84,11 +106,15 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "stale", stale); !errors.Is(err, ErrCorpusPreviewStale) {
 		t.Fatalf("stale decision: %v", err)
 	}
-	correction, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "correction", DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "keep_separate", SupersedesID: event.ID, Rationale: "Different versions"})
+	correction, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "correction", DuplicateDecisionInput{PreviewDigest: currentDigest(), Members: group.Members, Action: "keep_separate", SupersedesID: event.ID, Rationale: "Different versions"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	undo := DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "undo", SupersedesID: correction.ID, Rationale: "Reconsider"}
+	separatePreview, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil || len(separatePreview.DecisionResolution.Groups) != 2 || len(separatePreview.DecisionResolution.Conflicts) != 0 {
+		t.Fatalf("separate preview: %+v %v", separatePreview.DecisionResolution, err)
+	}
+	undo := DuplicateDecisionInput{PreviewDigest: currentDigest(), Members: group.Members, Action: "undo", SupersedesID: correction.ID, Rationale: "Reconsider"}
 	reverted, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo", undo)
 	if err != nil {
 		t.Fatal(err)
@@ -99,9 +125,10 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 	if _, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo-again", undo); err == nil {
 		t.Fatal("stale undo allowed")
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "still-blocked", before.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "still-blocked", currentDigest()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
 		t.Fatalf("undo failed to restore earlier decision: %v", err)
 	}
+	undo.PreviewDigest = currentDigest()
 	undo.SupersedesID = reverted.ID
 	secondUndo, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo-previous", undo)
 	if err != nil || secondUndo.UndoDecisionID != event.ID {
@@ -128,10 +155,10 @@ func TestDuplicateDecisionHistoryAndUndo(t *testing.T) {
 		t.Fatalf("reopened history %+v %v", persisted, err)
 	}
 	after, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
-	if err != nil || after.PreviewDigest != before.PreviewDigest {
+	if err != nil || !strings.HasPrefix(after.PreviewDigest, "sha256:") || after.PreviewDigest == before.PreviewDigest {
 		t.Fatalf("preview changed %v", err)
 	}
-	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accepted", before.PreviewDigest)
+	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accepted", after.PreviewDigest)
 	if err != nil {
 		t.Fatalf("accept after undo: %v", err)
 	}
@@ -190,6 +217,9 @@ func TestDuplicateDecisionUndoAfterProposalChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(current.DecisionResolution.Conflicts) != 1 {
+		t.Fatalf("changed proposal not reported: %+v", current.DecisionResolution)
+	}
 	if current.PreviewDigest == old.PreviewDigest || len(current.DuplicateReview.Groups[0].Members) != 3 {
 		t.Fatal("fixture did not change group")
 	}
@@ -203,7 +233,13 @@ func TestDuplicateDecisionUndoAfterProposalChanges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("undo after proposal change: %v", err)
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", current.PreviewDigest); err != nil {
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", func() string {
+		p, e := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return p.PreviewDigest
+	}()); err != nil {
 		t.Fatalf("acceptance after undo: %v", err)
 	}
 }
@@ -237,7 +273,13 @@ func TestDuplicateDecisionRetainsConflictingEvidence(t *testing.T) {
 	if event.Group.Disposition != DuplicateIndividualReview || len(event.Group.IdentifierConflicts) != 1 || len(event.Group.IdentifierConflicts[0].Values) != 2 || len(event.Sources) != 3 || event.ProtocolFingerprint != receipt.Fingerprint || event.ParserVersion != corpusParserVersion {
 		t.Fatalf("evidence: %+v", event)
 	}
-	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", before.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", func() string {
+		p, e := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return p.PreviewDigest
+	}()); !errors.Is(err, ErrCorpusDecisionUnapplied) {
 		t.Fatalf("unapplied confirm accepted: %v", err)
 	}
 }
@@ -291,5 +333,62 @@ func TestDuplicateDecisionUndoRetainsHistoricalConflictEvidence(t *testing.T) {
 	}
 	if len(history) != 2 || history[0].ID != decision.ID || history[0].PreviewDigest != old.PreviewDigest || history[0].Connected == nil || len(history[0].Connected.IdentifierConflicts) != 1 || len(history[0].Sources) != 4 || history[0].Sources[3].Ref != decision.Sources[3].Ref {
 		t.Fatalf("historical evidence lost: %+v", history)
+	}
+}
+func TestDecisionPreviewOverlappingAuditedDecisions(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	p, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := s.ConfirmDraft(ctx, actor, w.ID, d.ID, "confirm", p.ID, p.Fingerprint, p.RequiredAcknowledgments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(doi string) string {
+		return "TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	a := record("DO  - 10.1000/a\n")
+	_, err = s.StageSource(ctx, actor, w.ID, receipt.ReviewID, "stage", "Synthetic", "a.ris", []byte(a+a+record("")+record("DO  - 10.1000/b\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "first", DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: before.DuplicateReview.Groups[0].Members, Action: "keep_separate", Rationale: "Different versions"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := current.DuplicateReview.CandidateComponents[0].Members
+	second, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "second", DuplicateDecisionInput{PreviewDigest: current.PreviewDigest, Members: members, Action: "confirm", Representative: members[0], Rationale: "Reviewed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conflict, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conflict.DecisionResolution.Conflicts) == 0 || len(conflict.DecisionResolution.Decisions) != 2 {
+		t.Fatalf("overlap not exposed: %+v", conflict.DecisionResolution)
+	}
+	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "blocked", conflict.PreviewDigest); !errors.Is(err, ErrCorpusDecisionUnapplied) {
+		t.Fatalf("acceptance guard: %v", err)
+	}
+	_, err = s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "undo", DuplicateDecisionInput{PreviewDigest: conflict.PreviewDigest, Members: second.Members, Action: "undo", SupersedesID: second.ID, Rationale: "Resolve overlap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.DecisionResolution.Conflicts) != 0 || len(after.DecisionResolution.Decisions) != 1 || after.DecisionResolution.Decisions[0].ID != first.ID {
+		t.Fatalf("undo did not resolve overlap: %+v", after.DecisionResolution)
 	}
 }

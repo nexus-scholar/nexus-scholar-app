@@ -547,14 +547,19 @@ test('a conflicting DOI group shows an advisory review reason', async ({ app }) 
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const record = (year) => 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - ' + year + '\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
+    const record = (year) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - ' + year + '\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
     await app.getByLabel('Source label').fill('Synthetic');
-    await app.locator('#corpus-source-file').setInputFiles({ name: 'conflict.ris', mimeType: 'text/plain', buffer: Buffer.from(record(2024) + record(2025)) });
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'conflict.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(record(2024) + record(2025)),
+    });
     await button(app, 'Stage source').click();
     await expect(app.getByText(/Proposed group 1 · individual review/)).toBeVisible();
     await app.getByText(/Proposed group 1 · individual review/).click();
     await expect(app.getByText('publication years differ across records')).toBeVisible();
-    await expect(app.getByText('Synthetic · record 1')).toBeVisible();
+    await expect(app.getByText('Synthetic · record 1', { exact: true })).toBeVisible();
     await expect(app.getByText(/Advisory only/)).toBeVisible();
 });
 
@@ -578,8 +583,7 @@ test('advisory review retains source warnings and identifier conflicts together'
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
+    const record = (doi) => 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
     await app.getByLabel('Source label').fill('Synthetic');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'conflicts.ris',
@@ -598,7 +602,9 @@ test('connected conflict replaces eligibility and links to its provenance', asyn
     await app.reload();
     await openReview(app, ids, 'Corpus');
     const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' +
+        (doi ? 'DO  - ' + doi + '\n' : '') +
+        'ER  -\n';
     await app.getByLabel('Source label').fill('Bridge');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'bridge.ris',
@@ -635,7 +641,9 @@ test('connected evidence opens on another assessment page', async ({ app }) => {
         await route.fulfill({ response, json: preview });
     });
     const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' +
+        (doi ? 'DO  - ' + doi + '\n' : '') +
+        'ER  -\n';
     await app.getByLabel('Source label').fill('Bridge');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'bridge.ris',
@@ -655,7 +663,9 @@ test('conflicting expanded names are shown with source positions', async ({ app 
     await app.reload();
     await openReview(app, ids, 'Corpus');
     const record = (name) =>
-        'PMID- 123\nTI  - Study\nFAU - Lee, ' + name + '\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n';
+        'PMID- 123\nTI  - Study\nFAU - Lee, ' +
+        name +
+        '\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n';
     await app.getByLabel('Source label').fill('Names');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'authors.nbib',
@@ -669,4 +679,141 @@ test('conflicting expanded names are shown with source positions', async ({ app 
     await expect(group).toContainText('Names · record 1: Lee, Jane');
     await expect(group).toContainText('Names · record 2: Lee, John');
     await expect(group).not.toContainText('compatible initials; identity remains ambiguous');
+});
+
+test('individual decisions preview and undo without changing screening groups', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data =
+        'TY  - JOUR\nTI  - Synthetic decision\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(2);
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'group.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
+    await expect(app.getByLabel('Group to review').locator('option')).toHaveCount(2);
+    await app.getByLabel('Group to review').selectOption({ index: 1 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('keep_separate');
+    await app.getByLabel('Reason for decision', { exact: true }).fill('Different versions');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText('Keep separate', { exact: false }).first()).toBeVisible();
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
+    await expect(app.getByText(/Proposed group: Synthetic/)).toHaveCount(2);
+    await expect(app.getByLabel('Group to review')).toHaveValue('');
+    await expect(app.getByLabel('Reason for decision', { exact: true })).toHaveValue('');
+    await expect(button(app, 'Record decision')).toHaveCount(0);
+    await button(app, 'Undo decision').click();
+    await app.getByLabel('Reason for undo').fill('Reconsidered version evidence');
+    await button(app, 'Confirm undo').click();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await app.getByLabel('Group to review').selectOption({ index: 1 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
+    await app.getByLabel('Preferred record').selectOption({ index: 1 });
+    await app.getByLabel('title source (optional)').selectOption({ index: 2 });
+    await app.getByLabel('Reason for decision', { exact: true }).fill('Same publication after review');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/Preferred record: Synthetic/).first()).toBeVisible();
+    await expect(app.getByText(/title: Synthetic · record 2/).first()).toBeVisible();
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
+    await button(app, 'Undo decision').click();
+    await app.getByLabel('Reason for undo').fill('Undo confirmation');
+    await button(app, 'Confirm undo').click();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await button(app, 'Accept corpus').click();
+    await expect(app.getByText('Accepted', { exact: true }).first()).toBeVisible();
+});
+
+test('a concurrent duplicate decision discards stale editor intent', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data =
+        'TY  - JOUR\nTI  - Concurrent study\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(2);
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'group.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
+    const other = await app.context().newPage();
+    await other.goto(app.url());
+    await openReview(other, ids, 'Corpus');
+    for (const page of [app, other]) {
+        await page.getByLabel('Group to review').selectOption({ index: 1 });
+        await page.getByLabel('Decision', { exact: true }).selectOption('keep_separate');
+        await page.getByLabel('Reason for decision', { exact: true }).fill('Original intent');
+    }
+    await button(other, 'Record decision').click();
+    await expect(button(other, 'Accept corpus')).toBeDisabled();
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/The corpus has changed/)).toBeVisible();
+    await expect(app.getByLabel('Group to review')).toHaveValue('');
+    await expect(app.getByLabel('Reason for decision', { exact: true })).toHaveValue('');
+    await expect(button(app, 'Record decision')).toHaveCount(0);
+    const history = await app.request.get(
+        new URL(
+            `/api/v1/research/workspaces/${ids.workspaceId}/reviews/${ids.reviewId}/corpus/duplicate-decisions`,
+            app.url(),
+        ).href,
+    );
+    expect((await history.json()).items).toHaveLength(1);
+});
+
+test('field choices show valid values, unique source references, and conflicted decisions', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (doi, venue) => `TY  - JOUR\nTI  - Same study\nAU  - Lee\nPY  - 2024\n${venue}${doi}ER  -\n`;
+    const inputs = [
+        record('DO  - 10.1000/a\n', 'JO  - Journal A\n'),
+        record('DO  - 10.1000/a\n', ''),
+        record('', 'JO  - Journal A\nJO  - Journal B\n'),
+        record('DO  - 10.1000/b\n', 'JO  - Journal B\n'),
+    ];
+    for (const [index, data] of inputs.entries()) {
+        if (index > 0) await button(app, 'Add source').click();
+        await app.getByLabel('Source label').fill('Same label');
+        await app
+            .locator('#corpus-source-file')
+            .setInputFiles({ name: `source${index}.ris`, mimeType: 'text/plain', buffer: Buffer.from(data) });
+        await button(app, 'Stage source').click();
+        await expect(button(app, 'Add source')).toBeVisible();
+    }
+    const selector = app.getByLabel('Group to review');
+    await selector.selectOption({ index: 1 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('keep_separate');
+    await app.getByLabel('Reason for decision', { exact: true }).fill('A previous group reason');
+    await selector.selectOption({ index: 2 });
+    await expect(app.getByLabel('Reason for decision', { exact: true })).toHaveValue('');
+    await expect(app.getByLabel('Decision', { exact: true })).toHaveValue('');
+    await selector.selectOption({ index: 1 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
+    await app.getByLabel('Preferred record').selectOption({ index: 1 });
+    const titles = await app.getByLabel('title source (optional)').locator('option').allTextContents();
+    expect(titles).toHaveLength(3);
+    expect(titles[1]).not.toBe(titles[2]);
+    expect(titles[1]).toContain('source SRC-');
+    expect(titles[1]).toContain('Same study');
+    const venues = await app.getByLabel('venue source (optional)').locator('option').allTextContents();
+    expect(venues).toHaveLength(2);
+    expect(venues[1]).toContain('Journal A');
+    await app.getByLabel('venue source (optional)').selectOption({ index: 1 });
+    await app.getByLabel('Reason for decision', { exact: true }).fill('First group reviewed');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/First group reviewed/)).toBeVisible();
+    await expect(selector).toHaveValue('');
+    await selector.selectOption({ index: 2 });
+    await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
+    const allVenues = await app.getByLabel('venue source (optional)').locator('option').allTextContents();
+    expect(allVenues).toHaveLength(3);
+    expect(allVenues.join(' ')).toContain('Journal A');
+    expect(allVenues.join(' ')).toContain('Journal B');
+    await app.getByLabel('Preferred record').selectOption({ index: 1 });
+    await app.getByLabel('Reason for decision', { exact: true }).fill('Connected group reviewed');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/overlapping decisions require individual review/).first()).toBeVisible();
+    const first = app.locator('div.text-sm').filter({ hasText: 'First group reviewed' }).last();
+    await expect(first).toContainText('Preferred record: Same label');
+    await expect(first).toContainText('venue: Same label');
+    await expect(first).toContainText('Journal A');
 });

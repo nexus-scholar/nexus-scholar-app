@@ -15,7 +15,16 @@ import { Spinner } from '@/components/ui/spinner';
 import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 
-import type { CorpusPreview, CorpusRecord, CorpusSnapshot, CorpusSource, CorpusStudy, Problem } from './api';
+import type {
+    CorpusPreview,
+    CorpusRecord,
+    CorpusSnapshot,
+    CorpusSource,
+    CorpusStudy,
+    DecisionResolutionPreview,
+    DuplicateReviewPreview,
+    Problem,
+} from './api';
 import { base, problem, request, xsrfToken } from './api';
 
 type Props = {
@@ -146,11 +155,13 @@ export default function CorpusPanel({
     const [file, setFile] = useState<File | null>(null);
     const [sources, setSources] = useState<CorpusSource[]>([]);
     const [preview, setPreview] = useState<CorpusPreview | null>(null);
-    const [busy, setBusy] = useState<'' | 'stage' | 'accept'>('');
+    const [busy, setBusy] = useState<'' | 'stage' | 'accept' | 'decision'>('');
     const [message, setMessage] = useState('');
     const [loading, setLoading] = useState(true);
     const [stageOpen, setStageOpen] = useState(false);
+    const [decisionEditorEpoch, setDecisionEditorEpoch] = useState(0);
     const acceptKey = useRef<{ digest: string; value: string } | null>(null);
+    const decisionKey = useRef<{ body: string; value: string } | null>(null);
     const hasLoaded = useRef(false);
 
     const corpusPath = `${base}/${encodeURIComponent(workspace)}/reviews/${encodeURIComponent(reviewId)}/corpus`;
@@ -237,11 +248,47 @@ export default function CorpusPanel({
         }
     }
 
+    async function decide(
+        observedDigest: string,
+        input: {
+            members: string[];
+            action: string;
+            representative?: string;
+            field_sources?: Record<string, string>;
+            supersedes_id?: string;
+            rationale: string;
+        },
+    ) {
+        if (!preview) return;
+        const body = JSON.stringify({ ...input, preview_digest: observedDigest });
+        if (decisionKey.current?.body !== body) decisionKey.current = { body, value: key() };
+        setBusy('decision');
+        setMessage('');
+        try {
+            await request(`${corpusPath}/duplicate-decisions`, 'POST', body, decisionKey.current.value);
+            decisionKey.current = null;
+            setDecisionEditorEpoch((value) => value + 1);
+            await reload();
+        } catch (e) {
+            setMessage((e as Error).message);
+            if ((e as { detail?: Problem }).detail?.code === 'CORPUS_PREVIEW_STALE') {
+                decisionKey.current = null;
+                setDecisionEditorEpoch((value) => value + 1);
+                await reload();
+            }
+        } finally {
+            setBusy('');
+        }
+    }
+
     const accepted = !!snapshot;
     const studies = snapshot?.studies?.length ? snapshot.studies : (preview?.studies ?? []);
     const recordCount = snapshot?.record_count ?? preview?.record_count ?? 0;
     const studyCount = snapshot?.study_count ?? preview?.study_count ?? 0;
-    const duplicateCount = studies.reduce((total, study) => total + (study.records.length > 1 ? study.records.length : 0), 0);
+    const duplicateCount = studies.reduce(
+        (total, study) => total + (study.records.length > 1 ? study.records.length : 0),
+        0,
+    );
     const matching = snapshot ?? preview;
 
     const sourceLabels = useMemo(() => new Map(sources.map((source) => [source.id, source.label])), [sources]);
@@ -302,7 +349,12 @@ export default function CorpusPanel({
                                 )}
                                 {!accepted && preview && preview.record_count > 0 && (
                                     <Button
-                                        disabled={busy !== '' || disabled || !preview.preview_digest}
+                                        disabled={
+                                            busy !== '' ||
+                                            disabled ||
+                                            !preview.preview_digest ||
+                                            (preview.decision_resolution?.decisions.length ?? 0) > 0
+                                        }
                                         onClick={() => void accept()}
                                     >
                                         {busy === 'accept' && <Spinner />}
@@ -337,9 +389,27 @@ export default function CorpusPanel({
 
                         {sources.length > 0 && <SourcesCard sources={sources} accepted={accepted} />}
 
-                        {matching && <CandidateReview matching={matching} studies={studies} sourceLabels={sourceLabels} accepted={accepted} />}
+                        {matching && (
+                            <CandidateReview
+                                matching={matching}
+                                studies={studies}
+                                sourceLabels={sourceLabels}
+                                accepted={accepted}
+                            />
+                        )}
                         {!accepted && preview?.duplicate_review && (
                             <DuplicateAssessment review={preview.duplicate_review} sourceLabels={sourceLabels} />
+                        )}
+                        {!accepted && preview?.decision_resolution && preview.duplicate_review && (
+                            <DecisionPreview
+                                key={`${preview.preview_digest}/${decisionEditorEpoch}`}
+                                resolution={preview.decision_resolution}
+                                review={preview.duplicate_review}
+                                studies={studies}
+                                sourceLabels={sourceLabels}
+                                disabled={disabled || busy !== ''}
+                                onDecide={(input) => void decide(preview.preview_digest, input)}
+                            />
                         )}
                         {studies.length > 0 ? (
                             <>
@@ -399,8 +469,8 @@ export default function CorpusPanel({
                                                     : 'No records staged yet'}
                                             </EmptyTitle>
                                             <EmptyDescription>
-                                                Stage a RIS or NBIB export. Original files are kept unchanged,
-                                                matching records may be grouped into studies, and nothing enters screening until
+                                                Stage a RIS or NBIB export. Original files are kept unchanged, matching
+                                                records may be grouped into studies, and nothing enters screening until
                                                 you accept the corpus.
                                             </EmptyDescription>
                                         </EmptyHeader>
@@ -413,6 +483,308 @@ export default function CorpusPanel({
                 )}
             </section>
         </TooltipProvider>
+    );
+}
+
+function DecisionPreview({
+    resolution,
+    review,
+    studies,
+    sourceLabels,
+    disabled,
+    onDecide,
+}: {
+    resolution: DecisionResolutionPreview;
+    review: DuplicateReviewPreview;
+    studies: CorpusStudy[];
+    sourceLabels: Map<string, string>;
+    disabled: boolean;
+    onDecide: (input: {
+        members: string[];
+        action: string;
+        representative?: string;
+        field_sources?: Record<string, string>;
+        supersedes_id?: string;
+        rationale: string;
+    }) => void;
+}) {
+    const [page, setPage] = useState(0);
+    const [choicePage, setChoicePage] = useState(0);
+    const [selected, setSelected] = useState('');
+    const [action, setAction] = useState('');
+    const [representative, setRepresentative] = useState('');
+    const [rationale, setRationale] = useState('');
+    const [undoTarget, setUndoTarget] = useState('');
+    const [undoRationale, setUndoRationale] = useState('');
+    const [fieldSources, setFieldSources] = useState<Record<string, string>>({});
+    const records = new Map(studies.flatMap((study) => study.records).map((record) => [record.occurrence_ref, record]));
+    const evidence = new Map(review.occurrences.map((item) => [item.ref, item.available_fields ?? {}]));
+    const choices = Array.from(
+        new Map(
+            [...review.groups, ...review.candidate_components]
+                .filter((g) => g.members.length > 1)
+                .map((g) => [JSON.stringify(g.members), g]),
+        ).values(),
+    );
+    const group = choices.find((g) => JSON.stringify(g.members) === selected);
+    const choicePages = Math.max(1, Math.ceil(choices.length / PAGE_SIZE));
+    const currentChoicePage = Math.min(choicePage, choicePages - 1);
+    if (choices.length === 0 && resolution.decisions.length === 0) return null;
+    const changed = resolution.groups.filter((item) => item.decision_id);
+    const pages = Math.max(1, Math.ceil(changed.length / PAGE_SIZE));
+    const current = Math.min(page, pages - 1);
+    function label(ref: string) {
+        const record = records.get(ref);
+        return record
+            ? `${sourceLabels.get(record.source_id) ?? 'Source'} · record ${record.position} · ${record.title || '(no title)'} · source ${record.source_id}`
+            : ref;
+    }
+    function head(members: string[]) {
+        return resolution.heads.find((h) => JSON.stringify(h.members) === JSON.stringify(members))?.head_id;
+    }
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle role="heading" aria-level={3}>
+                    Duplicate decisions preview
+                </CardTitle>
+                <CardDescription>
+                    Review only. Decisions cannot yet be applied to an accepted corpus. Undo all active decisions to
+                    accept.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+                {resolution.conflicts.map((conflict, index) => (
+                    <Alert variant="destructive" key={index}>
+                        <AlertDescription>
+                            {conflict.reason}: {conflict.members.map(label).join('; ')}
+                        </AlertDescription>
+                    </Alert>
+                ))}
+                {resolution.decisions.map((decision) => (
+                    <div key={decision.id} className="text-sm">
+                        <strong>{decision.action === 'confirm' ? 'Confirm together' : 'Keep separate'}</strong> ·{' '}
+                        {decision.actor} · {decision.rationale}
+                        <div>{decision.members.map(label).join('; ')}</div>
+                        {decision.representative && <div>Preferred record: {label(decision.representative)}</div>}
+                        {Object.entries(decision.field_sources ?? {}).map(([field, ref]) => (
+                            <div key={field}>
+                                {field}: {label(ref)} — {evidence.get(ref)?.[field] ?? 'Unavailable'}
+                            </div>
+                        ))}
+                        <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={disabled}
+                            onClick={() => {
+                                setUndoTarget(decision.id);
+                                setUndoRationale('');
+                            }}
+                        >
+                            Undo decision
+                        </Button>
+                        {undoTarget === decision.id && (
+                            <div>
+                                <FieldLabel htmlFor="undo-rationale">Reason for undo</FieldLabel>
+                                <Input
+                                    id="undo-rationale"
+                                    value={undoRationale}
+                                    onChange={(e) => setUndoRationale(e.target.value)}
+                                    maxLength={1000}
+                                />
+                                <Button
+                                    size="sm"
+                                    disabled={disabled || !undoRationale.trim()}
+                                    onClick={() =>
+                                        onDecide({
+                                            members: decision.members,
+                                            action: 'undo',
+                                            supersedes_id: decision.head_id,
+                                            rationale: undoRationale,
+                                        })
+                                    }
+                                >
+                                    Confirm undo
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+                ))}
+                {changed.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE).map((item, index) => (
+                    <div key={index} className="text-sm">
+                        Proposed group: {item.members.map(label).join('; ')}
+                        {item.representative && <div>Preferred record: {label(item.representative)}</div>}
+                        {Object.entries(item.field_sources ?? {}).map(([field, ref]) => (
+                            <div key={field}>
+                                {field}: {label(ref)}
+                            </div>
+                        ))}
+                    </div>
+                ))}
+                {pages > 1 && (
+                    <div className="flex gap-2">
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={current === 0}
+                            onClick={() => setPage(current - 1)}
+                        >
+                            Previous
+                        </Button>
+                        <span>
+                            Page {current + 1} of {pages}
+                        </span>
+                        <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={current + 1 === pages}
+                            onClick={() => setPage(current + 1)}
+                        >
+                            Next
+                        </Button>
+                    </div>
+                )}
+                {choices.length > 0 && (
+                    <>
+                        <FieldLabel htmlFor="decision-group">Group to review</FieldLabel>
+                        <select
+                            id="decision-group"
+                            value={selected}
+                            onChange={(e) => {
+                                setSelected(e.target.value);
+                                setAction('');
+                                setRationale('');
+                                setUndoTarget('');
+                                setUndoRationale('');
+                                setRepresentative('');
+                                setFieldSources({});
+                            }}
+                        >
+                            <option value="">Choose a group</option>
+                            {choices
+                                .slice(currentChoicePage * PAGE_SIZE, (currentChoicePage + 1) * PAGE_SIZE)
+                                .map((g) => (
+                                    <option key={JSON.stringify(g.members)} value={JSON.stringify(g.members)}>
+                                        {g.members.map(label).join('; ')}
+                                    </option>
+                                ))}
+                        </select>
+                        {choicePages > 1 && (
+                            <div className="flex gap-2">
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={currentChoicePage === 0}
+                                    onClick={() => {
+                                        setChoicePage(currentChoicePage - 1);
+                                        setSelected('');
+                                        setRationale('');
+                                        setAction('');
+                                    }}
+                                >
+                                    Previous groups
+                                </Button>
+                                <span>
+                                    Groups page {currentChoicePage + 1} of {choicePages}
+                                </span>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={currentChoicePage + 1 === choicePages}
+                                    onClick={() => {
+                                        setChoicePage(currentChoicePage + 1);
+                                        setSelected('');
+                                    }}
+                                >
+                                    Next groups
+                                </Button>
+                            </div>
+                        )}
+                        <FieldLabel htmlFor="decision-action">Decision</FieldLabel>
+                        <select
+                            id="decision-action"
+                            value={action}
+                            onChange={(e) => {
+                                setAction(e.target.value);
+                                setRationale('');
+                                setRepresentative('');
+                                setFieldSources({});
+                            }}
+                        >
+                            <option value="">Choose a decision</option>
+                            <option value="keep_separate">Keep separate</option>
+                            <option value="confirm">Confirm together</option>
+                        </select>
+                        {group && action === 'confirm' && (
+                            <>
+                                <FieldLabel htmlFor="decision-representative">Preferred record</FieldLabel>
+                                <select
+                                    id="decision-representative"
+                                    value={representative}
+                                    onChange={(e) => setRepresentative(e.target.value)}
+                                >
+                                    <option value="">Choose a record</option>
+                                    {group.members.map((ref) => (
+                                        <option key={ref} value={ref}>
+                                            {label(ref)}
+                                        </option>
+                                    ))}
+                                </select>
+                                {['title', 'authors', 'year', 'abstract', 'venue', 'publication_type'].map((field) => (
+                                    <div key={field}>
+                                        <FieldLabel htmlFor={`source-${field}`}>{field} source (optional)</FieldLabel>
+                                        <select
+                                            id={`source-${field}`}
+                                            value={fieldSources[field] ?? ''}
+                                            onChange={(e) =>
+                                                setFieldSources((previous) => {
+                                                    const next = { ...previous };
+                                                    if (e.target.value) next[field] = e.target.value;
+                                                    else delete next[field];
+                                                    return next;
+                                                })
+                                            }
+                                        >
+                                            <option value="">No selection</option>
+                                            {group.members
+                                                .filter((ref) => evidence.get(ref)?.[field] !== undefined)
+                                                .map((ref) => (
+                                                    <option key={ref} value={ref}>
+                                                        {label(ref)} — {evidence.get(ref)?.[field]}
+                                                    </option>
+                                                ))}
+                                        </select>
+                                    </div>
+                                ))}
+                            </>
+                        )}
+                    </>
+                )}
+                <FieldLabel htmlFor="decision-rationale">Reason for decision</FieldLabel>
+                <Input
+                    id="decision-rationale"
+                    value={rationale}
+                    onChange={(e) => setRationale(e.target.value)}
+                    maxLength={1000}
+                />
+                {group && (
+                    <Button
+                        disabled={disabled || !action || !rationale.trim() || (action === 'confirm' && !representative)}
+                        onClick={() =>
+                            onDecide({
+                                members: group.members,
+                                action,
+                                ...(action === 'confirm' ? { representative, field_sources: fieldSources } : {}),
+                                ...(head(group.members) ? { supersedes_id: head(group.members) } : {}),
+                                rationale,
+                            })
+                        }
+                    >
+                        Record decision
+                    </Button>
+                )}
+            </CardContent>
+        </Card>
     );
 }
 
@@ -1117,7 +1489,11 @@ function DuplicateAssessment({
     const [targetComponent, setTargetComponent] = useState<number | null>(null);
     const entries = [
         ...review.groups.map((group, ordinal) => ({ kind: 'Proposed group', group, ordinal })),
-        ...review.candidate_components.map((group, ordinal) => ({ kind: 'Connected possible duplicates', group, ordinal })),
+        ...review.candidate_components.map((group, ordinal) => ({
+            kind: 'Connected possible duplicates',
+            group,
+            ordinal,
+        })),
     ];
     const evidence = new Map(review.occurrences.map((item) => [item.ref, item]));
     const pages = Math.max(1, Math.ceil(entries.length / 20));
@@ -1137,8 +1513,8 @@ function DuplicateAssessment({
                 <CardTitle>Duplicate review assessment</CardTitle>
                 <p className="text-xs text-muted-foreground">Advisory rule {review.rule_version}</p>
                 <CardDescription>
-                    Advisory only. Accepting the corpus still uses the groups in the Studies list. These assessments
-                    do not change membership or resolve possible duplicates.
+                    Advisory only. Accepting the corpus still uses the groups in the Studies list. These assessments do
+                    not change membership or resolve possible duplicates.
                 </CardDescription>
             </CardHeader>
             <CardContent>
@@ -1153,7 +1529,11 @@ function DuplicateAssessment({
                 )}
                 {entries.length === 0 && <p>No proposed groups or connected candidate sets to assess.</p>}
                 {entries.slice(current * 20, current * 20 + 20).map(({ kind, group, ordinal }) => (
-                    <details id={kind === 'Connected possible duplicates' ? 'duplicate-component-' + ordinal : undefined} key={kind + group.members.join('/')} className="my-2 rounded border p-3">
+                    <details
+                        id={kind === 'Connected possible duplicates' ? 'duplicate-component-' + ordinal : undefined}
+                        key={kind + group.members.join('/')}
+                        className="my-2 rounded border p-3"
+                    >
                         <summary>
                             {kind} {ordinal + 1} · {group.disposition.replaceAll('_', ' ')}
                         </summary>
@@ -1163,11 +1543,14 @@ function DuplicateAssessment({
                             ))}
                         </ul>
                         {group.connected_component !== undefined && (
-                            <Button variant="outline" onClick={() => {
-                                const index = group.connected_component!;
-                                setPage(Math.floor((review.groups.length + index) / 20));
-                                setTargetComponent(index);
-                            }}>
+                            <Button
+                                variant="outline"
+                                onClick={() => {
+                                    const index = group.connected_component!;
+                                    setPage(Math.floor((review.groups.length + index) / 20));
+                                    setTargetComponent(index);
+                                }}
+                            >
                                 View connected possible duplicates {group.connected_component + 1}
                             </Button>
                         )}
@@ -1181,9 +1564,15 @@ function DuplicateAssessment({
                                     {group.author_conflicts!.map((value) => {
                                         const source = evidence.get(value.ref);
                                         const label = source
-                                            ? (sourceLabels.get(source.source_id) ?? source.source_name) + ' · record ' + source.position
+                                            ? (sourceLabels.get(source.source_id) ?? source.source_name) +
+                                              ' · record ' +
+                                              source.position
                                             : 'Source record unavailable';
-                                        return <li key={value.ref}>{label}: {value.authors.join(', ')}</li>;
+                                        return (
+                                            <li key={value.ref}>
+                                                {label}: {value.authors.join(', ')}
+                                            </li>
+                                        );
                                     })}
                                 </ul>
                             </div>
@@ -1199,7 +1588,11 @@ function DuplicateAssessment({
                                               ' · record ' +
                                               source.position
                                             : 'Source record unavailable';
-                                        return <li key={value.ref + index}>{label}: {value.value}</li>;
+                                        return (
+                                            <li key={value.ref + index}>
+                                                {label}: {value.value}
+                                            </li>
+                                        );
                                     })}
                                 </ul>
                             </div>

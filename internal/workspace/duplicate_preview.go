@@ -28,15 +28,16 @@ type DuplicateSourceDiagnostics struct {
 }
 
 type DuplicateOccurrenceEvidence struct {
-	Ref          string               `json:"ref"`
-	SourceID     string               `json:"source_id"`
-	SourceName   string               `json:"source_name"`
-	SourceSHA256 string               `json:"source_sha256"`
-	SourceFormat string               `json:"source_format"`
-	Position     int                  `json:"position"`
-	Record       corpus.Record        `json:"record"`
-	Diagnostics  []corpus.Diagnostic  `json:"diagnostics"`
-	Discovery    *DiscoveryOccurrence `json:"discovery,omitempty"`
+	Ref             string               `json:"ref"`
+	SourceID        string               `json:"source_id"`
+	SourceName      string               `json:"source_name"`
+	SourceSHA256    string               `json:"source_sha256"`
+	SourceFormat    string               `json:"source_format"`
+	Position        int                  `json:"position"`
+	AvailableFields map[string]string    `json:"available_fields"`
+	Record          corpus.Record        `json:"record"`
+	Diagnostics     []corpus.Diagnostic  `json:"diagnostics"`
+	Discovery       *DiscoveryOccurrence `json:"discovery,omitempty"`
 }
 
 type DuplicateReviewGroup struct {
@@ -159,6 +160,7 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 		if len(input.discovery) > 0 {
 			item.Discovery = &input.discovery[row.record.Position-1]
 		}
+		item.AvailableFields = duplicateAvailableFields(item)
 		item.Diagnostics = append(item.Diagnostics, input.diagnostics[r.Position]...)
 		result.Occurrences = append(result.Occurrences, item)
 		byRef[item.Ref] = item

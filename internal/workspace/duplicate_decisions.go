@@ -7,6 +7,7 @@ import (
 	"errors"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -181,14 +182,14 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
-	if preview.PreviewDigest != input.PreviewDigest {
-		return DuplicateDecision{}, ErrCorpusPreviewStale
-	}
-	assessment, err := assessPreview(ctx, tx, reviewID, rows, preview)
+	history, err := readDuplicateDecisions(ctx, tx, reviewID)
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
-	history, err := readDuplicateDecisions(ctx, tx, reviewID)
+	if decisionBoundDigest(preview.PreviewDigest, history) != input.PreviewDigest {
+		return DuplicateDecision{}, ErrCorpusPreviewStale
+	}
+	assessment, err := assessPreview(ctx, tx, reviewID, rows, preview)
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
@@ -435,6 +436,49 @@ func duplicateFieldPresent(field string, e DuplicateOccurrenceEvidence) bool {
 		return ok
 	}
 	return false
+}
+
+func duplicateAvailableFields(e DuplicateOccurrenceEvidence) map[string]string {
+	values := map[string]string{}
+	for _, field := range []string{"title", "authors", "year", "abstract", "venue", "publication_type"} {
+		if !duplicateFieldPresent(field, e) {
+			continue
+		}
+		switch field {
+		case "title":
+			values[field] = e.Record.Title
+		case "authors":
+			values[field] = strings.Join(e.Record.Authors, "; ")
+		case "year":
+			values[field] = strconv.Itoa(*e.Record.Year)
+		case "abstract":
+			values[field] = e.Record.Abstract
+		case "venue":
+			if e.Discovery != nil {
+				values[field] = e.Discovery.Record.Venue
+			} else {
+				for _, item := range e.Record.Fields {
+					switch strings.ToUpper(item.Tag) {
+					case "JO", "JF", "T2", "JT":
+						if strings.TrimSpace(item.Value) != "" {
+							values[field] = item.Value
+						}
+					}
+					if values[field] != "" {
+						break
+					}
+				}
+			}
+		case "publication_type":
+			for _, item := range e.Record.PublicationTypes {
+				if strings.TrimSpace(item) != "" {
+					values[field] = item
+					break
+				}
+			}
+		}
+	}
+	return values
 }
 
 type duplicateDecisionState struct {
