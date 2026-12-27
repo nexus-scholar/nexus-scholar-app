@@ -633,6 +633,9 @@ func TestLegacyDecisionRequiresReviewAfterLaterSource(t *testing.T) {
 	}
 	group := before.DuplicateReview.Groups[0]
 	event := DuplicateDecision{ID: "DDC-legacy-fixture", ReviewID: receipt.ReviewID, Actor: actor, Timestamp: "2024-01-01T00:00:00Z", ProtocolFingerprint: receipt.Fingerprint, ParserVersion: corpusParserVersion, RuleVersion: duplicatePolicyVersion, Group: group, DuplicateDecisionInput: DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "confirm", Representative: group.Members[0], Rationale: "Legacy review"}}
+	for _, item := range before.DuplicateReview.Occurrences {
+		event.Sources = append(event.Sources, DuplicateDecisionSource{Ref: item.Ref, SourceID: item.SourceID, SourceName: item.SourceName, SourceSHA256: item.SourceSHA256, SourceFormat: item.SourceFormat, Position: item.Position})
+	}
 	raw, _ := json.Marshal(event)
 	var payload map[string]any
 	if json.Unmarshal(raw, &payload) != nil {
