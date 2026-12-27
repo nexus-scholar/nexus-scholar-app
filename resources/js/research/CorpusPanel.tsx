@@ -307,7 +307,7 @@ export default function CorpusPanel({
 
     return (
         <TooltipProvider delay={400}>
-            <section className="flex min-w-0 flex-col gap-4" aria-label="Corpus">
+            <section className="flex min-w-0 flex-col gap-4" aria-label="Corpus" aria-busy={loading || busy !== ''}>
                 <Card>
                     <CardHeader>
                         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">

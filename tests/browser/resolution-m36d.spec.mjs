@@ -39,6 +39,7 @@ test('reviewed sources survive acceptance and a screening vote survives reopenin
     await expect(app.getByText(/year: 2024/)).toBeVisible();
     await expect(app.getByText(/preferred record fallback/).first()).toBeVisible();
     await button(app, 'Accept corpus').click();
+    await expect(app.getByRole('region', { name: 'Corpus', exact: true })).toHaveAttribute('aria-busy', 'false');
     await button(app, 'Show 2 merged records').click();
     await app.getByText('Resolved field sources', { exact: true }).filter({ visible: true }).click();
     await expect(app.getByText(/year: 2024.*preferred record fallback/).filter({ visible: true })).toBeVisible();
