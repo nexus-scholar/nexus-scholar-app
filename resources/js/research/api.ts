@@ -256,7 +256,34 @@ export type DuplicateReviewPreview = {
     groups: DuplicateReviewGroup[];
     candidate_components: DuplicateReviewGroup[];
 };
-export type CorpusPreview = CorpusMatching & { preview_digest: string; record_count: number; study_count: number; studies: CorpusStudy[]; duplicate_review?: DuplicateReviewPreview };
+export type DecisionResolutionPreview = {
+    heads: { members: string[]; head_id: string }[];
+    groups: {
+        members: string[];
+        decision_id?: string;
+        representative?: string;
+        field_sources?: Record<string, string>;
+    }[];
+    conflicts: { decision_ids: string[]; members: string[]; reason: string }[];
+    decisions: {
+        id: string;
+        head_id: string;
+        action: string;
+        members: string[];
+        actor: string;
+        timestamp: string;
+        rationale: string;
+        rule_version: string;
+    }[];
+};
+export type CorpusPreview = CorpusMatching & {
+    preview_digest: string;
+    record_count: number;
+    study_count: number;
+    studies: CorpusStudy[];
+    duplicate_review?: DuplicateReviewPreview;
+    decision_resolution?: DecisionResolutionPreview;
+};
 export type CorpusSnapshot = CorpusMatching & {
     id: string;
     review_id: string;
@@ -659,7 +686,9 @@ export function discoveryRecords(
     offset = 0,
     limit = 100,
 ): Promise<DiscoveryRecordPage> {
-    return request<DiscoveryRecordPage>(`${discoveryBase(workspace)}/runs/${run}/records?offset=${offset}&limit=${limit}`);
+    return request<DiscoveryRecordPage>(
+        `${discoveryBase(workspace)}/runs/${run}/records?offset=${offset}&limit=${limit}`,
+    );
 }
 
 export function handOffDiscoveryRun(
@@ -884,11 +913,7 @@ export function bindReconDirection(
     session: string,
     input: ReconBindingInput,
 ): Promise<ReconBinding> {
-    return request<ReconBinding>(
-        `${reconBase(workspace)}/sessions/${session}/bindings`,
-        'POST',
-        JSON.stringify(input),
-    );
+    return request<ReconBinding>(`${reconBase(workspace)}/sessions/${session}/bindings`, 'POST', JSON.stringify(input));
 }
 
 export function getReconBinding(workspace: string, session: string): Promise<ReconBinding> {

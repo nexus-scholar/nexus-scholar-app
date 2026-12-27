@@ -547,14 +547,19 @@ test('a conflicting DOI group shows an advisory review reason', async ({ app }) 
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const record = (year) => 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - ' + year + '\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
+    const record = (year) =>
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - ' + year + '\nJO  - Journal\nDO  - 10.1000/a\nER  -\n';
     await app.getByLabel('Source label').fill('Synthetic');
-    await app.locator('#corpus-source-file').setInputFiles({ name: 'conflict.ris', mimeType: 'text/plain', buffer: Buffer.from(record(2024) + record(2025)) });
+    await app.locator('#corpus-source-file').setInputFiles({
+        name: 'conflict.ris',
+        mimeType: 'text/plain',
+        buffer: Buffer.from(record(2024) + record(2025)),
+    });
     await button(app, 'Stage source').click();
     await expect(app.getByText(/Proposed group 1 · individual review/)).toBeVisible();
     await app.getByText(/Proposed group 1 · individual review/).click();
     await expect(app.getByText('publication years differ across records')).toBeVisible();
-    await expect(app.getByText('Synthetic · record 1')).toBeVisible();
+    await expect(app.getByText('Synthetic · record 1', { exact: true })).toBeVisible();
     await expect(app.getByText(/Advisory only/)).toBeVisible();
 });
 
@@ -578,8 +583,7 @@ test('advisory review retains source warnings and identifier conflicts together'
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();
     await openReview(app, ids, 'Corpus');
-    const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
+    const record = (doi) => 'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\nDO  - ' + doi + '\nER  -\n';
     await app.getByLabel('Source label').fill('Synthetic');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'conflicts.ris',
@@ -598,7 +602,9 @@ test('connected conflict replaces eligibility and links to its provenance', asyn
     await app.reload();
     await openReview(app, ids, 'Corpus');
     const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' +
+        (doi ? 'DO  - ' + doi + '\n' : '') +
+        'ER  -\n';
     await app.getByLabel('Source label').fill('Bridge');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'bridge.ris',
@@ -635,7 +641,9 @@ test('connected evidence opens on another assessment page', async ({ app }) => {
         await route.fulfill({ response, json: preview });
     });
     const record = (doi) =>
-        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' + (doi ? 'DO  - ' + doi + '\n' : '') + 'ER  -\n';
+        'TY  - JOUR\nTI  - Study\nAU  - Lee\nPY  - 2024\nJO  - Journal\n' +
+        (doi ? 'DO  - ' + doi + '\n' : '') +
+        'ER  -\n';
     await app.getByLabel('Source label').fill('Bridge');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'bridge.ris',
@@ -655,7 +663,9 @@ test('conflicting expanded names are shown with source positions', async ({ app 
     await app.reload();
     await openReview(app, ids, 'Corpus');
     const record = (name) =>
-        'PMID- 123\nTI  - Study\nFAU - Lee, ' + name + '\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n';
+        'PMID- 123\nTI  - Study\nFAU - Lee, ' +
+        name +
+        '\nAU  - Lee J\nDP  - 2024\nJT  - Journal\nPT  - Journal Article\nAID - 10.1000/a [doi]\n\n';
     await app.getByLabel('Source label').fill('Names');
     await app.locator('#corpus-source-file').setInputFiles({
         name: 'authors.nbib',
@@ -669,4 +679,37 @@ test('conflicting expanded names are shown with source positions', async ({ app 
     await expect(group).toContainText('Names · record 1: Lee, Jane');
     await expect(group).toContainText('Names · record 2: Lee, John');
     await expect(group).not.toContainText('compatible initials; identity remains ambiguous');
+});
+
+test('individual decisions preview and undo without changing screening groups', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const data =
+        'TY  - JOUR\nTI  - Synthetic decision\nAU  - Example, R.\nPY  - 2024\nDO  - 10.1000/shared\nER  -\n'.repeat(2);
+    await app.getByLabel('Source label').fill('Synthetic');
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'group.ris', mimeType: 'text/plain', buffer: Buffer.from(data) });
+    await button(app, 'Stage source').click();
+    await expect(app.getByLabel('Group to review').locator('option')).toHaveCount(2);
+    await app.getByLabel('Group to review').selectOption({ index: 1 });
+    await app.getByLabel('Reason for decision or undo').fill('Different versions');
+    await button(app, 'Record decision').click();
+    await expect(app.getByText('Keep separate', { exact: false }).first()).toBeVisible();
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
+    await expect(app.getByText(/Proposed group: Synthetic/)).toHaveCount(2);
+    await button(app, 'Undo decision').click();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
+    await app.getByLabel('Preferred record').selectOption({ index: 1 });
+    await app.getByLabel('title source (optional)').selectOption({ index: 2 });
+    await button(app, 'Record decision').click();
+    await expect(app.getByText(/Preferred record: Synthetic/)).toBeVisible();
+    await expect(app.getByText(/title: Synthetic · record 2/)).toBeVisible();
+    await expect(button(app, 'Accept corpus')).toBeDisabled();
+    await button(app, 'Undo decision').click();
+    await expect(button(app, 'Accept corpus')).toBeEnabled();
+    await button(app, 'Accept corpus').click();
+    await expect(app.getByText('Accepted', { exact: true }).first()).toBeVisible();
 });

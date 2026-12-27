@@ -181,14 +181,14 @@ func (s *Store) RecordDuplicateDecision(ctx context.Context, actor, workspaceID,
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
-	if preview.PreviewDigest != input.PreviewDigest {
-		return DuplicateDecision{}, ErrCorpusPreviewStale
-	}
-	assessment, err := assessPreview(ctx, tx, reviewID, rows, preview)
+	history, err := readDuplicateDecisions(ctx, tx, reviewID)
 	if err != nil {
 		return DuplicateDecision{}, err
 	}
-	history, err := readDuplicateDecisions(ctx, tx, reviewID)
+	if decisionBoundDigest(preview.PreviewDigest, history) != input.PreviewDigest {
+		return DuplicateDecision{}, ErrCorpusPreviewStale
+	}
+	assessment, err := assessPreview(ctx, tx, reviewID, rows, preview)
 	if err != nil {
 		return DuplicateDecision{}, err
 	}

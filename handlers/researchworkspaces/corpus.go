@@ -19,6 +19,8 @@ func (h Handler) registerCorpus(r *routing.Router) {
 		Post(base+"/sources", h.protect(h.stageCorpusSource))
 	r.Get(base+"/sources", h.protect(h.listCorpusSources))
 	r.Get(base+"/preview", h.protect(h.previewCorpus))
+	r.Limits(web.Limits{Body: 64 << 10}).Post(base+"/duplicate-decisions", h.protect(h.createDuplicateDecision))
+	r.Get(base+"/duplicate-decisions", h.protect(h.listDuplicateDecisions))
 	r.Limits(web.Limits{Body: 8 << 10}).Post(base+"/discovery-runs", h.protect(h.stageDiscoveryRun))
 	r.Limits(web.Limits{Body: 16 << 10}).Post(base+"/accept", h.protect(h.acceptCorpus))
 	r.Get(base+"/snapshot", h.protect(h.showCorpusSnapshot))
@@ -93,6 +95,42 @@ func (h Handler) previewCorpus(r *web.Request) *web.Response {
 		return corpusError(err)
 	}
 	return response(preview)
+}
+
+func (h Handler) createDuplicateDecision(r *web.Request) *web.Response {
+	actor := localauth.Actor(r)
+	if actor == "" {
+		return problem(http.StatusUnauthorized, "SESSION_REQUIRED", "", "A local session is required.")
+	}
+	key, failure := assistanceKey(r)
+	if failure != nil {
+		return failure
+	}
+	body, failure := commandBody(r)
+	if failure != nil {
+		return failure
+	}
+	var input workspace.DuplicateDecisionInput
+	if decodeCommand(body, map[string]any{"preview_digest": &input.PreviewDigest, "members": &input.Members, "action": &input.Action, "representative": &input.Representative, "field_sources": &input.FieldSources, "supersedes_id": &input.SupersedesID, "rationale": &input.Rationale}) != nil {
+		return problem(http.StatusBadRequest, "INVALID_REQUEST", "", "Send a valid duplicate decision.")
+	}
+	event, err := h.Store.RecordDuplicateDecision(r, actor, r.PathValue("workspace"), r.PathValue("review"), key, input)
+	if err != nil {
+		return corpusError(err)
+	}
+	return response(event).WithStatus(http.StatusCreated)
+}
+
+func (h Handler) listDuplicateDecisions(r *web.Request) *web.Response {
+	actor := localauth.Actor(r)
+	if actor == "" {
+		return problem(http.StatusUnauthorized, "SESSION_REQUIRED", "", "A local session is required.")
+	}
+	items, err := h.Store.ListDuplicateDecisions(r, actor, r.PathValue("workspace"), r.PathValue("review"))
+	if err != nil {
+		return corpusError(err)
+	}
+	return response(map[string]any{"items": items})
 }
 
 func (h Handler) stageDiscoveryRun(r *web.Request) *web.Response {
