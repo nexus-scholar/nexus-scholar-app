@@ -154,6 +154,15 @@ func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 	if _, err = db.ExecContext(ctx, `UPDATE screening_requests SET response=? WHERE actor=? AND operation='create_batch' AND request_key='batch'`, batchResponse, actor); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = db.ExecContext(ctx, `UPDATE screening_batches SET created_by='other' WHERE id=?`, batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CreateScreeningBatch(ctx, actor, w.ID, receipt.ReviewID, "batch"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("batch replay disagrees with persisted batch: %v", err)
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE screening_batches SET created_by=? WHERE id=?`, batch.CreatedBy, batch.ID); err != nil {
+		t.Fatal(err)
+	}
 	var matching []byte
 	var algorithm string
 	if err = db.QueryRowContext(ctx, `SELECT matching,dedup_algorithm_version FROM corpus_snapshots WHERE id=?`, snapshot.ID).Scan(&matching, &algorithm); err != nil {
