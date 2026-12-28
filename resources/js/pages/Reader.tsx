@@ -1,6 +1,6 @@
 import { Head } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
-import { request } from '../research/api';
+import { request, xsrfToken } from '../research/api';
 
 type Item = { id: string; name: string; page: number; note: string };
 type Open = {
@@ -44,6 +44,49 @@ export default function Reader() {
     const img = useRef<HTMLImageElement>(null);
     const drag = useRef<[number, number] | null>(null);
     const sequence = useRef(0);
+    const activeSession = useRef<string | null>(null);
+    const mounted = useRef(true);
+    const exited = useRef(false);
+    const restoring = useRef(false);
+    const release = (session: string) => {
+        try {
+            void fetch(`${root}/close`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                keepalive: true,
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': xsrfToken() },
+                body: JSON.stringify({ session }),
+            }).catch(() => {});
+        } catch {
+            // The idle timeout also releases a session if the browser cannot send cleanup.
+        }
+    };
+    const releaseActive = () => {
+        const session = activeSession.current;
+        activeSession.current = null;
+        if (session) release(session);
+    };
+    useEffect(() => {
+        mounted.current = true;
+        const onPageHide = () => {
+            exited.current = true;
+            releaseActive();
+        };
+        const onPageShow = (event: PageTransitionEvent) => {
+            if (event.persisted) {
+                restoring.current = true;
+                window.location.reload();
+            }
+        };
+        window.addEventListener('pagehide', onPageHide);
+        window.addEventListener('pageshow', onPageShow);
+        return () => {
+            mounted.current = false;
+            window.removeEventListener('pagehide', onPageHide);
+            window.removeEventListener('pageshow', onPageShow);
+            releaseActive();
+        };
+    }, []);
     const dirty = selection !== null || note.length > 0;
     const loadLibrary = async () => {
         const x = await request<{ items: Item[] }>(`${root}/library`);
@@ -54,7 +97,7 @@ export default function Reader() {
     }, []);
     useEffect(() => {
         const onLeave = (e: BeforeUnloadEvent) => {
-            if (dirty) {
+            if (dirty && !restoring.current) {
                 e.preventDefault();
                 e.returnValue = '';
             }
@@ -102,7 +145,16 @@ export default function Reader() {
         await run(async () => {
             const previous = doc;
             const d = await post<Open>(id ? 'reopen' : 'open', id ? { id, path: relocation } : { path });
+            if (!mounted.current || exited.current) {
+                release(d.session);
+                return;
+            }
+            activeSession.current = d.session;
             if (previous) await post('close', { session: previous.session }).catch(() => {});
+            if (!mounted.current || exited.current) {
+                releaseActive();
+                return;
+            }
             clear();
             setPath('');
             setDoc(d);
@@ -122,6 +174,7 @@ export default function Reader() {
     async function close() {
         if (!doc || !discard()) return;
         const d = doc;
+        activeSession.current = null;
         ++sequence.current;
         clear();
         setDoc(null);
@@ -211,13 +264,7 @@ export default function Reader() {
             <header className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <span className="mr-4 font-serif text-lg font-semibold text-sky-900">Nexus Scholar</span>
-                    <a
-                        href="/research"
-                        onClick={(e) => {
-                            if (!discard()) e.preventDefault();
-                        }}
-                        className="text-sm underline"
-                    >
+                    <a href="/research" className="text-sm underline">
                         ← Research
                     </a>
                     <h1 className="text-2xl font-semibold">PDF reader</h1>

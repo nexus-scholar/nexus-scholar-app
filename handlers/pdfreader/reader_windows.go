@@ -193,6 +193,10 @@ func (h *handler) action(r *web.Request) *web.Response {
 			doc.Close()
 			return failure(500, "Could not open reader.")
 		}
+		if r.Context().Err() != nil {
+			doc.Close()
+			return failure(408, "Reader request ended before opening the PDF.")
+		}
 		h.sessions[id] = &session{actor: actor, path: path, doc: doc, touched: time.Now()}
 		h.scheduleExpiry(id, 30*time.Minute)
 		return response(map[string]any{"session": id, "name": filepath.Base(path), "pages": doc.PageCount(), "page": page, "width": width, "min_width": minWidth, "max_width": maxWidth, "evidence": e.ID, "note": e.Note})
