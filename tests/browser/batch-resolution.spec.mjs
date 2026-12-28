@@ -24,6 +24,8 @@ test('researcher reviews, approves, and reverses a batch before acceptance', asy
         .locator('#corpus-source-file')
         .setInputFiles({ name: 'groups.ris', mimeType: 'text/plain', buffer: Buffer.from(records) });
     await button(app, 'Stage source').click();
+    const review = app.getByRole('heading', { name: 'Batch duplicate review' }).locator('..').locator('..');
+    await expect(review.getByText('Eligible groups (2)')).toBeVisible();
     const aliasStatus = await app.evaluate(async ({ workspaceId, reviewId }) => {
         const path = `/api/v1/research/workspaces/${encodeURIComponent(workspaceId)}/reviews/${encodeURIComponent(reviewId)}/corpus/duplicate-batches`;
         const preview = await (await fetch(`${path}/preview`)).json();
@@ -48,8 +50,6 @@ test('researcher reviews, approves, and reverses a batch before acceptance', asy
         return response.status;
     }, ids);
     expect(aliasStatus).toBe(400);
-    const review = app.getByRole('heading', { name: 'Batch duplicate review' }).locator('..').locator('..');
-    await expect(review.getByText('Eligible groups (2)')).toBeVisible();
     await review.getByRole('checkbox').nth(0).check();
     await review.getByRole('checkbox').nth(1).check();
     const preferred = review.getByLabel('Preferred record (required)');

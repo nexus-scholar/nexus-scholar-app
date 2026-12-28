@@ -53,6 +53,9 @@ export default function ResearchFrame({
             <Head title="Research · Nexus Scholar" />
             <aside className="sidebar-dark sticky top-0 hidden h-dvh min-w-0 self-start overflow-auto bg-background px-4 py-6 text-foreground lg:block">
                 <Brand />
+                <a href="/research/reader" target="_blank" rel="noopener" className="mt-5 block text-sm underline">
+                    Open PDF
+                </a>
                 <div className="mt-7">{workspacePanel}</div>
             </aside>
             <div className="min-w-0">
@@ -61,6 +64,14 @@ export default function ResearchFrame({
                         <div className="lg:hidden">
                             <Brand />
                         </div>
+                        <a
+                            href="/research/reader"
+                            target="_blank"
+                            rel="noopener"
+                            className="text-sm underline lg:hidden"
+                        >
+                            Open PDF
+                        </a>
                         <p className="hidden text-sm font-medium text-slate-600 lg:block">Research workspace</p>
                         <label className="order-last flex min-w-0 basis-full items-center gap-2 text-sm text-zinc-600 sm:order-none sm:ml-auto sm:basis-auto">
                             <span className="sr-only">Workspace</span>

@@ -107,7 +107,7 @@ func Open(root string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = migrate(db, catalogSchema, 5); err != nil {
+	if err = migrate(db, catalogSchema, 6); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -731,6 +731,15 @@ func migrateClaims(db *sql.DB) error {
 			return err
 		}
 		if _, err = tx.Exec(`PRAGMA user_version=5`); err != nil {
+			return err
+		}
+		version = 5
+	}
+	if version == 5 {
+		if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS personal_evidence (id TEXT PRIMARY KEY, actor TEXT NOT NULL, path TEXT NOT NULL, locator BLOB NOT NULL, note TEXT NOT NULL)`); err != nil {
+			return err
+		}
+		if _, err = tx.Exec(`PRAGMA user_version=6`); err != nil {
 			return err
 		}
 	}
