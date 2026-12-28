@@ -368,7 +368,11 @@
     .reader-toolbar {
         gap: 2px;
         padding: 4px 5px;
-        overflow-x: hidden;
+    }
+    .reader-page-count {
+        white-space: normal;
+        text-align: center;
+        line-height: 1.15;
     }
     .reader-toolbar button {
         padding: 5px;

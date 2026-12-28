@@ -12,7 +12,7 @@ test('reader presents contextual note actions and hides bars while scrolling dow
                     session: 'synthetic',
                     name: 'synthetic.pdf',
                     pages: 1234,
-                    page: 1,
+                    page: 1232,
                     width: 900,
                     evidence: '',
                     note: '',
@@ -29,7 +29,7 @@ test('reader presents contextual note actions and hides bars while scrolling dow
     await app.getByRole('button', { name: 'Open PDF', exact: true }).click();
     const stage = app.getByLabel('PDF page canvas');
     const bars = app.getByLabel('Reader controls');
-    const image = app.getByAltText('PDF page 1');
+    const image = app.getByAltText('PDF page 1232');
     await expect(stage).toBeVisible();
     await image.evaluate((el) => {
         el.style.height = '1500px';
@@ -61,7 +61,7 @@ test('reader presents contextual note actions and hides bars while scrolling dow
     await expect(app.getByLabel('Private note')).toHaveValue('draft attached to this area');
     app.once('dialog', (dialog) => dialog.accept());
     await app.getByRole('button', { name: 'Next page' }).click();
-    await app.getByAltText('PDF page 2').evaluate((el) => {
+    await app.getByAltText('PDF page 1233').evaluate((el) => {
         el.style.height = '1500px';
     });
     await stage.evaluate((el) => {
@@ -80,7 +80,7 @@ test('reader presents contextual note actions and hides bars while scrolling dow
         el.scrollTop = 0;
         el.dispatchEvent(new Event('scroll'));
     });
-    const image2 = app.getByAltText('PDF page 2');
+    const image2 = app.getByAltText('PDF page 1233');
     for (const side of ['left', 'right']) {
         await app.getByRole('button', { name: 'Mark area' }).click();
         const rect = await image2.boundingBox();
@@ -95,7 +95,7 @@ test('reader presents contextual note actions and hides bars while scrolling dow
         expect(menu.x + menu.width).toBeLessThanOrEqual(900);
         await app.getByRole('button', { name: 'Dismiss selection' }).click();
     }
-    for (const width of [375, 390, 501, 520, 600]) {
+    for (const width of [320, 375, 390, 501, 520, 600]) {
         await app.setViewportSize({ width, height: 844 });
         await stage.evaluate((el) => {
             el.scrollTop = 0;
@@ -104,8 +104,8 @@ test('reader presents contextual note actions and hides bars while scrolling dow
         await expect(bars).toHaveAttribute('data-hidden', 'false');
         const nav = app.getByRole('navigation', { name: 'PDF controls' });
         expect(await nav.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-        for (const name of ['Mark area', 'Annotations', 'Close PDF']) {
-            const box = await app.getByRole('button', { name, exact: true }).boundingBox();
+        for (const button of await nav.getByRole('button').all()) {
+            const box = await button.boundingBox();
             expect(box.x).toBeGreaterThanOrEqual(0);
             expect(box.x + box.width).toBeLessThanOrEqual(width);
         }
@@ -241,8 +241,7 @@ test('keyboard region marking keeps the cursor and actions visible on a short ca
     await assertCursorVisible();
 });
 
-test('pointer marking does not scroll when the image receives focus', async ({ app }) => {
-    await app.setViewportSize({ width: 840, height: 505 });
+async function openPointerFixture(app) {
     const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=';
     await app.route('**/api/v1/research/reader/**', async (route) => {
         const action = new URL(route.request().url()).pathname.split('/').pop();
@@ -259,6 +258,7 @@ test('pointer marking does not scroll when the image receives focus', async ({ a
                     note: '',
                 },
             });
+        if (action === 'save') return route.fulfill({ json: { id: 'saved' } });
         if (action === 'render') {
             const width = route.request().postDataJSON().width;
             return route.fulfill({
@@ -270,6 +270,84 @@ test('pointer marking does not scroll when the image receives focus', async ({ a
     await app.goto(new URL('/research/reader', app.url()).href);
     await app.getByLabel('Local PDF path').fill('C:\\synthetic.pdf');
     await app.getByRole('button', { name: 'Open PDF', exact: true }).click();
+    await expect(app.getByAltText('PDF page 1')).toBeVisible();
+}
+
+test('opening a replacement PDF blocks keyboard marking on the old page', async ({ app }) => {
+    await openPointerFixture(app);
+    const pending = Promise.withResolvers();
+    await app.route('**/api/v1/research/reader/open', async (route) => {
+        await pending.promise;
+        await route.fulfill({
+            json: { session: 'next', name: 'second.pdf', pages: 2, page: 2, width: 900, evidence: '', note: '' },
+        });
+    });
+    await app.getByRole('button', { name: 'Mark area' }).click();
+    await app.getByRole('button', { name: 'Open file' }).click();
+    await app.getByLabel('Local PDF path').fill('C:\\second.pdf');
+    const open = app.getByRole('button', { name: 'Open PDF', exact: true });
+    await open.click();
+    try {
+        await expect(open).toBeDisabled();
+        const oldPage = app.getByAltText('PDF page 1');
+        for (const key of ['Enter', 'Shift+ArrowRight', 'Shift+ArrowDown', 'Enter']) await oldPage.press(key);
+        await expect(app.getByLabel('Selected area')).toHaveCount(0);
+        await expect(app.getByRole('toolbar', { name: 'Selection actions' })).toHaveCount(0);
+    } finally {
+        pending.resolve();
+    }
+    await expect(app.getByAltText('PDF page 2')).toBeVisible();
+    await expect(app.getByLabel('Selected area')).toHaveCount(0);
+});
+
+for (const owner of ['pointer', 'keyboard']) {
+    test(`only the ${owner} that started the mark can finish it`, async ({ app }) => {
+        await openPointerFixture(app);
+        const image = app.getByAltText('PDF page 1');
+        await image.evaluate((el) => {
+            el.style.width = '760px';
+            el.style.height = '600px';
+        });
+        const actions = app.getByRole('toolbar', { name: 'Selection actions' });
+        await app.getByRole('button', { name: 'Mark area' }).click();
+        const box = await image.boundingBox();
+        if (owner === 'keyboard') await image.press('Enter');
+        await app.mouse.move(box.x + 100, box.y + 100);
+        await app.mouse.down();
+        await app.mouse.move(box.x + 220, box.y + 220);
+        await expect(image).toBeFocused();
+        if (owner === 'pointer') await app.keyboard.press('Enter');
+        await app.keyboard.press('Shift+ArrowRight');
+        await app.keyboard.press('Shift+ArrowDown');
+        await app.keyboard.press('Enter');
+        if (owner === 'pointer') await expect(actions).toHaveCount(0);
+        else await expect(actions).toBeVisible();
+
+        const preview = app.getByLabel('Selected area');
+        const original = await preview.boundingBox();
+        for (const event of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
+            await image.dispatchEvent(event, {
+                pointerId: 97,
+                pointerType: 'touch',
+                isPrimary: false,
+                clientX: box.x + 330,
+                clientY: box.y + 330,
+            });
+            await expect(preview).toBeVisible();
+            expect(await preview.boundingBox()).toEqual(original);
+        }
+        await app.mouse.up();
+        const saved = app.waitForRequest('**/api/v1/research/reader/save');
+        await actions.getByRole('button', { name: 'Save evidence' }).click();
+        expect((await saved).postDataJSON()).toMatchObject(
+            owner === 'pointer' ? { x1: 118, y1: 300, x2: 261, y2: 660 } : { x1: 450, y1: 900, x2: 460, y2: 910 },
+        );
+    });
+}
+
+test('pointer marking does not scroll when the image receives focus', async ({ app }) => {
+    await app.setViewportSize({ width: 840, height: 505 });
+    await openPointerFixture(app);
     await app.getByRole('button', { name: 'Next page' }).click();
     for (const percent of ['117%', '133%', '150%', '167%']) {
         await app.getByRole('button', { name: 'Zoom in' }).click();

@@ -38,6 +38,9 @@ type Frame = {
     selection?: number[];
 };
 type Rect = [number, number, number, number];
+type MarkStart =
+    | { kind: 'pointer'; pointerId: number; point: [number, number] }
+    | { kind: 'keyboard'; point: [number, number] };
 const root = '/api/v1/research/reader';
 const post = <T,>(action: string, body: object) => request<T>(`${root}/${action}`, 'POST', JSON.stringify(body));
 
@@ -67,8 +70,7 @@ export default function Reader() {
     const controls = useRef<HTMLDivElement>(null);
     const lastScroll = useRef(0);
     const scrollDistance = useRef(0);
-    const drag = useRef<[number, number] | null>(null);
-    const keyboardStart = useRef<[number, number] | null>(null);
+    const markStart = useRef<MarkStart | null>(null);
     const sequence = useRef(0);
     const activeSession = useRef<string | null>(null);
     const mounted = useRef(true);
@@ -133,8 +135,7 @@ export default function Reader() {
     }, [dirty]);
     const discard = () => !dirty || window.confirm('Discard the unsaved selection and private note?');
     const clear = () => {
-        drag.current = null;
-        keyboardStart.current = null;
+        markStart.current = null;
         setKeyboardCursor(null);
         setSelection(null);
         setPreview(null);
@@ -226,23 +227,22 @@ export default function Reader() {
         return [x, y];
     }
     function start(e: React.PointerEvent<HTMLImageElement>) {
-        if (!marking || busy || !e.isPrimary || drag.current) return;
-        keyboardStart.current = null;
-        setKeyboardCursor(null);
+        if (!marking || busy || !e.isPrimary || markStart.current) return;
         if (!discard()) return;
         clear();
         setMarking(true);
         const p = point(e);
         if (p) {
-            drag.current = p;
+            markStart.current = { kind: 'pointer', pointerId: e.pointerId, point: p };
             e.currentTarget.setPointerCapture(e.pointerId);
         }
     }
     function move(e: React.PointerEvent<HTMLImageElement>) {
-        if (!drag.current) return;
+        const owner = markStart.current;
+        if (busy || owner?.kind !== 'pointer' || owner.pointerId !== e.pointerId) return;
         const b = point(e);
         if (!b) return;
-        const a = drag.current;
+        const a = owner.point;
         setPreview([
             Math.floor(Math.min(a[0], b[0])),
             Math.floor(Math.min(a[1], b[1])),
@@ -250,12 +250,17 @@ export default function Reader() {
             Math.ceil(Math.max(a[1], b[1])),
         ]);
     }
-    function end(e: React.PointerEvent<HTMLImageElement>) {
-        if (!drag.current) return;
-        const a = drag.current,
-            b = point(e);
-        drag.current = null;
+    function finishPointer(e: React.PointerEvent<HTMLImageElement>) {
+        const owner = markStart.current;
+        if (owner?.kind !== 'pointer' || owner.pointerId !== e.pointerId) return;
+        markStart.current = null;
         setPreview(null);
+        return owner.point;
+    }
+    function end(e: React.PointerEvent<HTMLImageElement>) {
+        const a = finishPointer(e);
+        if (!a || busy) return;
+        const b = point(e);
         if (!b) return;
         const r: Rect = [
             Math.floor(Math.min(a[0], b[0])),
@@ -270,7 +275,7 @@ export default function Reader() {
         }
     }
     function markWithKeyboard(e: React.KeyboardEvent<HTMLImageElement>) {
-        if (!marking || !frame) return;
+        if (!marking || !frame || busy) return;
         const arrows: Record<string, [number, number]> = {
             ArrowLeft: [-1, 0],
             ArrowRight: [1, 0],
@@ -284,14 +289,19 @@ export default function Reader() {
             setStatus(doc?.evidence ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
             return;
         }
+        const owner = markStart.current;
+        if (owner?.kind === 'pointer') {
+            if (e.key === 'Enter' || arrows[e.key]) e.preventDefault();
+            return;
+        }
         if (e.key === 'Enter') {
             e.preventDefault();
-            if (!keyboardStart.current) {
-                keyboardStart.current = current;
+            if (!owner) {
+                markStart.current = { kind: 'keyboard', point: current };
                 setKeyboardCursor(current);
                 return;
             }
-            const start = keyboardStart.current;
+            const start = owner.point;
             const r: Rect = [
                 Math.min(start[0], current[0]),
                 Math.min(start[1], current[1]),
@@ -299,7 +309,7 @@ export default function Reader() {
                 Math.max(start[1], current[1]),
             ];
             if (r[2] - r[0] >= 3 && r[3] - r[1] >= 3) {
-                keyboardStart.current = null;
+                markStart.current = null;
                 setKeyboardCursor(null);
                 setPreview(null);
                 setSelection(r);
@@ -317,7 +327,7 @@ export default function Reader() {
             Math.max(0, Math.min(frame.height, current[1] + step[1] * scale)),
         ];
         setKeyboardCursor(next);
-        const start = keyboardStart.current;
+        const start = owner?.point;
         if (start)
             setPreview([
                 Math.min(start[0], next[0]),
@@ -362,7 +372,8 @@ export default function Reader() {
     useLayoutEffect(() => {
         const image = img.current;
         const container = stage.current;
-        if (!image || !container || !frame || !marking || !keyboardCursor || drag.current) return;
+        if (!image || !container || !frame || !marking || !keyboardCursor || markStart.current?.kind === 'pointer')
+            return;
         const bounds = image.getBoundingClientRect();
         const viewport = container.getBoundingClientRect();
         const chromeHeight = barsHidden ? 0 : (controls.current?.offsetHeight ?? 0);
@@ -479,7 +490,7 @@ export default function Reader() {
                         >
                             <ChevronLeft />
                         </button>
-                        <span>
+                        <span className="reader-page-count">
                             {doc ? page : '–'} / {doc?.pages ?? '–'}
                         </span>
                         <button
@@ -598,21 +609,15 @@ export default function Reader() {
                                 draggable={false}
                                 tabIndex={marking ? 0 : -1}
                                 onFocus={() => {
-                                    if (marking && frame && !keyboardCursor && !drag.current)
+                                    if (marking && !busy && frame && !keyboardCursor && !markStart.current)
                                         setKeyboardCursor([Math.floor(frame.width / 2), Math.floor(frame.height / 2)]);
                                 }}
                                 onKeyDown={markWithKeyboard}
                                 onPointerDown={start}
                                 onPointerMove={move}
                                 onPointerUp={end}
-                                onLostPointerCapture={() => {
-                                    drag.current = null;
-                                    setPreview(null);
-                                }}
-                                onPointerCancel={() => {
-                                    drag.current = null;
-                                    setPreview(null);
-                                }}
+                                onLostPointerCapture={finishPointer}
+                                onPointerCancel={finishPointer}
                                 className={marking ? 'reader-marking' : ''}
                             />
                             {marking && keyboardCursor && (
