@@ -27,6 +27,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+var errReaderSize = errors.New("page dimensions exceed reader limits")
+
 type store interface {
 	SavePersonalEvidence(context.Context, string, string, json.RawMessage, string) (workspace.PersonalEvidence, error)
 	PersonalEvidence(context.Context, string, string) (workspace.PersonalEvidence, error)
@@ -159,8 +161,20 @@ func (h *handler) action(r *web.Request) *web.Response {
 			}
 			return failure(422, "Could not open this PDF. Check that the file is available and readable.")
 		}
+		page := 1
+		if e.ID != "" {
+			page = loc.Page
+		}
+		width, minWidth, maxWidth, err := fittingWidth(doc, page, 900)
+		if err != nil {
+			doc.Close()
+			if errors.Is(err, errReaderSize) {
+				return failure(422, "This page cannot be rendered within the reader's size limits.")
+			}
+			return failure(422, "Could not inspect the page. Check that the source is available and unchanged.")
+		}
 		if r.PathValue("action") == "reopen" {
-			if _, frame, err := doc.RenderPageAtWidth(loc.Page, 900); err != nil {
+			if _, frame, err := doc.RenderPageAtWidth(loc.Page, width); err != nil {
 				doc.Close()
 				return failure(409, "The saved source could not be verified.")
 			} else if _, err = doc.Project(frame, loc); err != nil {
@@ -181,18 +195,22 @@ func (h *handler) action(r *web.Request) *web.Response {
 		}
 		h.sessions[id] = &session{actor: actor, path: path, doc: doc, touched: time.Now()}
 		h.scheduleExpiry(id, 30*time.Minute)
-		page := 1
-		if e.ID != "" {
-			page = loc.Page
-		}
-		return response(map[string]any{"session": id, "name": filepath.Base(path), "pages": doc.PageCount(), "page": page, "evidence": e.ID, "note": e.Note})
+		return response(map[string]any{"session": id, "name": filepath.Base(path), "pages": doc.PageCount(), "page": page, "width": width, "min_width": minWidth, "max_width": maxWidth, "evidence": e.ID, "note": e.Note})
 	case "render":
 		s := h.sessions[in.Session]
 		if s == nil || s.actor != actor {
 			return failure(404, "Reader session expired. Open the PDF again.")
 		}
 		s.touched = time.Now()
-		im, frame, err := s.doc.RenderPageAtWidth(in.Page, in.Width)
+		width, minWidth, maxWidth, err := fittingWidth(s.doc, in.Page, in.Width)
+		if err != nil {
+			s.frame = nil
+			if errors.Is(err, errReaderSize) {
+				return failure(422, "This page cannot be rendered within the reader's size limits.")
+			}
+			return failure(422, "Could not inspect the page. Check that the source is available and unchanged.")
+		}
+		im, frame, err := s.doc.RenderPageAtWidth(in.Page, width)
 		if err != nil {
 			s.frame = nil
 			return failure(422, "Could not render this page. Check the source is unchanged.")
@@ -206,7 +224,7 @@ func (h *handler) action(r *web.Request) *web.Response {
 		if png.Encode(&buf, im) != nil {
 			return failure(500, "Could not render this page.")
 		}
-		result := map[string]any{"frame": s.token, "image": buf.Bytes(), "width": im.Bounds().Dx(), "height": im.Bounds().Dy()}
+		result := map[string]any{"frame": s.token, "image": buf.Bytes(), "width": im.Bounds().Dx(), "height": im.Bounds().Dy(), "min_width": minWidth, "max_width": maxWidth}
 		if in.ID != "" {
 			e, err := h.store.PersonalEvidence(r, actor, in.ID)
 			if err != nil {
@@ -312,4 +330,38 @@ func (h *handler) scheduleExpiry(id string, delay time.Duration) {
 		current.doc.Close()
 		delete(h.sessions, id)
 	})
+}
+
+// Match Documents' raster bounds before allocating or rendering a frame.
+func fittingWidth(doc *documents.Document, page, requested int) (int, int, int, error) {
+	if requested < 1 || requested > 2400 {
+		return 0, 0, 0, errReaderSize
+	}
+	info, err := doc.PageInfo(page)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	first, last := 0, 0
+	for width := 1; width <= 2400; width++ {
+		height := int(float32(width)*info.HeightPageUnits/info.WidthPageUnits + .5)
+		if height >= 1 && height <= 10000 {
+			if first == 0 {
+				first = width
+			}
+			last = width
+		}
+	}
+	if first == 0 {
+		return 0, 0, 0, errReaderSize
+	}
+	maxWidth := min(1500, last)
+	if maxWidth < first {
+		maxWidth = last
+	}
+	minWidth := min(600, maxWidth/2)
+	if maxWidth >= 900 {
+		minWidth = 600
+	}
+	minWidth = max(1, minWidth, first)
+	return max(minWidth, min(requested, maxWidth)), minWidth, maxWidth, nil
 }

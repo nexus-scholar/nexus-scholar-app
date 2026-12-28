@@ -10,10 +10,20 @@ test('private draft never transfers to another area or evidence', async ({ app }
         if (action === 'library') return route.fulfill({ json: { items: [] } });
         if (action === 'open')
             return route.fulfill({
-                json: { session: 'synthetic', name: 'synthetic.pdf', pages: 2, page: 1, evidence: '', note: '' },
+                json: {
+                    session: 'synthetic',
+                    name: 'synthetic.pdf',
+                    pages: 2,
+                    page: 1,
+                    width: 100,
+                    evidence: '',
+                    note: '',
+                },
             });
         if (action === 'render')
-            return route.fulfill({ json: { frame: 'frame', image: png, width: 100, height: 100 } });
+            return route.fulfill({
+                json: { frame: 'frame', image: png, width: 100, height: 100, min_width: 50, max_width: 150 },
+            });
         if (action === 'save') {
             savedNote = route.request().postDataJSON().note;
             return route.fulfill({ json: { id: 'saved' } });
@@ -86,13 +96,22 @@ test('starting another area hides the saved note and canceled marks cannot be sa
                     name: 'synthetic.pdf',
                     pages: 1,
                     page: 1,
+                    width: 100,
                     evidence: 'a',
                     note: 'saved note A',
                 },
             });
         if (action === 'render')
             return route.fulfill({
-                json: { frame: 'frame', image: png, width: 100, height: 100, selection: [10, 10, 40, 40] },
+                json: {
+                    frame: 'frame',
+                    image: png,
+                    width: 100,
+                    height: 100,
+                    min_width: 50,
+                    max_width: 150,
+                    selection: [10, 10, 40, 40],
+                },
             });
         return route.fulfill({ json: {} });
     });

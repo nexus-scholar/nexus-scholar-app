@@ -8,6 +8,7 @@ type Open = {
     name: string;
     pages: number;
     page: number;
+    width: number;
     evidence: string;
     note: string;
 };
@@ -16,6 +17,8 @@ type Frame = {
     image: string;
     width: number;
     height: number;
+    min_width: number;
+    max_width: number;
     selection?: number[];
 };
 type Rect = [number, number, number, number];
@@ -91,6 +94,7 @@ export default function Reader() {
         if (current === sequence.current) {
             setFrame(f);
             setPage(p);
+            setWidth(f.width);
         }
     }
     async function open(id = '', relocation = '') {
@@ -104,7 +108,7 @@ export default function Reader() {
             setDoc(d);
             setShowSaved(Boolean(d.evidence));
             setStatus(id ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
-            await render(d, d.page, width);
+            await render(d, d.page, d.width);
             if (relocation) await loadLibrary();
         });
     }
@@ -291,10 +295,16 @@ export default function Reader() {
                         <button disabled={busy || page >= doc.pages} onClick={() => void navigate(page + 1)}>
                             Next page
                         </button>
-                        <button disabled={busy || width <= 600} onClick={() => void navigate(page, width - 150)}>
+                        <button
+                            disabled={busy || !frame || width <= frame.min_width}
+                            onClick={() => void navigate(page, Math.max(frame?.min_width ?? 600, width - 150))}
+                        >
                             Zoom out
                         </button>
-                        <button disabled={busy || width >= 1500} onClick={() => void navigate(page, width + 150)}>
+                        <button
+                            disabled={busy || !frame || width >= frame.max_width}
+                            onClick={() => void navigate(page, Math.min(frame?.max_width ?? 1500, width + 150))}
+                        >
                             Zoom in
                         </button>
                         <button
