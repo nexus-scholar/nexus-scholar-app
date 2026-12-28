@@ -17,7 +17,7 @@
     "event_id": "EVT-0123456789abcdef0123456789abcdef"
   },
   "corpus_preview": {
-    "parser_version": "github.com/nexus-scholar/scholar-corpus@v0.1.1",
+    "parser_version": "github.com/nexus-scholar/scholar-corpus@v0.2.0",
     "match_profile": "corpus-match-v1",
     "max_candidates": 10000,
     "candidates": [],

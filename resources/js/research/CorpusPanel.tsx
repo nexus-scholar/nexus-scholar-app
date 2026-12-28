@@ -178,27 +178,53 @@ export default function CorpusPanel({
     const acceptKey = useRef<{ digest: string; value: string } | null>(null);
     const decisionKey = useRef<{ body: string; value: string } | null>(null);
     const hasLoaded = useRef(false);
+    const reloadSequence = useRef(0);
 
     const corpusPath = `${base}/${encodeURIComponent(workspace)}/reviews/${encodeURIComponent(reviewId)}/corpus`;
 
     const reload = useCallback(async () => {
+        const sequence = ++reloadSequence.current;
         try {
             // A source staged between reads must invalidate the preview, never be accepted unseen.
             const nextPreview = await request<CorpusPreview>(`${corpusPath}/preview`);
             const listed = await request<{ items: CorpusSource[] }>(`${corpusPath}/sources`);
+            if (sequence !== reloadSequence.current) return;
             setSources(listed.items ?? []);
             setPreview(nextPreview);
         } catch (e) {
-            setMessage((e as Error).message);
+            try {
+                const acceptedSnapshot = await request<CorpusSnapshot>(`${corpusPath}/snapshot`);
+                if (sequence !== reloadSequence.current) return;
+                setSources([]);
+                setPreview(null);
+                onSnapshot(acceptedSnapshot);
+                void request<{ items: CorpusSource[] }>(`${corpusPath}/sources`)
+                    .then((listed) => {
+                        if (sequence === reloadSequence.current) setSources(listed.items ?? []);
+                    })
+                    .catch((sourceError: Error) => {
+                        if (sequence === reloadSequence.current) setMessage(sourceError.message);
+                    });
+            } catch {
+                if (sequence === reloadSequence.current) {
+                    setSources([]);
+                    setPreview(null);
+                    onSnapshot(null);
+                    setMessage((e as Error).message);
+                }
+            }
             return;
         } finally {
-            hasLoaded.current = true;
-            setLoading(false);
+            if (sequence === reloadSequence.current) {
+                hasLoaded.current = true;
+                setLoading(false);
+            }
         }
         try {
-            onSnapshot(await request<CorpusSnapshot>(`${corpusPath}/snapshot`));
+            const nextSnapshot = await request<CorpusSnapshot>(`${corpusPath}/snapshot`);
+            if (sequence === reloadSequence.current) onSnapshot(nextSnapshot);
         } catch {
-            onSnapshot(null);
+            if (sequence === reloadSequence.current) onSnapshot(null);
         }
     }, [corpusPath, onSnapshot]);
 
@@ -1796,6 +1822,33 @@ function DuplicateAssessment({
                         )}
                         {group.notes.map((note, i) => (
                             <p key={i}>{note}</p>
+                        ))}
+                        {[
+                            ...(group.title_advisory ? [group.title_advisory] : []),
+                            ...(group.title_advisories ?? []),
+                        ].map((advisory) => (
+                            <div key={advisory.doi}>
+                                <p>
+                                    Different titles share DOI {advisory.doi}. Review the sources; this is advisory, not
+                                    a decision.
+                                </p>
+                                <p>
+                                    {advisory.corpus_version} · {advisory.version}
+                                </p>
+                                <ul>
+                                    {advisory.titles.map((title) => {
+                                        const source = evidence.get(title.ref);
+                                        return (
+                                            <li key={title.ref}>
+                                                {source
+                                                    ? `${sourceLabels.get(source.source_id) ?? source.source_name} · record ${source.position} · source ${source.source_id}`
+                                                    : title.ref}
+                                                : {title.title} (comparison: {title.comparison_title})
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </div>
                         ))}
                         {(group.author_conflicts?.length ?? 0) > 0 && (
                             <div>

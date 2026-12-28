@@ -81,9 +81,16 @@ func TestResolvedSnapshotBindsFieldsAndScreening(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := before.DuplicateReview.Groups[0].Members
+	advisory := before.DuplicateReview.Groups[0].TitleAdvisory
+	if advisory == nil || advisory.DOI != "10.1000/a" || advisory.Version != "corpus-doi-title-advisory-v1" || advisory.CorpusVersion != corpusParserVersion || len(advisory.Titles) != 2 || advisory.Titles[0].Ref != refs[0] {
+		t.Fatalf("missing DOI title advisory and provenance: %+v", advisory)
+	}
 	decision, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: refs, Action: "confirm", Representative: refs[0], FieldSources: map[string]string{"title": refs[1], "abstract": refs[1]}, Rationale: "Reviewed version differences"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if decision.Group.TitleAdvisory == nil {
+		t.Fatal("decision did not preserve title advisory")
 	}
 	if _, err = s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "stale", before.PreviewDigest); !errors.Is(err, ErrCorpusPreviewStale) {
 		t.Fatalf("stale acceptance: %v", err)

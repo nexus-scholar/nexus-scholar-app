@@ -43,6 +43,8 @@ type DuplicateOccurrenceEvidence struct {
 }
 
 type DuplicateReviewGroup struct {
+	TitleAdvisory       *DuplicateTitleAdvisory       `json:"title_advisory,omitempty"`
+	TitleAdvisories     []DuplicateTitleAdvisory      `json:"title_advisories,omitempty"`
 	AuthorConflicts     []DuplicateAuthorEvidence     `json:"author_conflicts,omitempty"`
 	ConnectedComponent  *int                          `json:"connected_component,omitempty"`
 	Members             []string                      `json:"members"`
@@ -51,6 +53,17 @@ type DuplicateReviewGroup struct {
 	Notes               []string                      `json:"notes"`
 	Reasons             []string                      `json:"reasons"`
 	IdentifierConflicts []DuplicateIdentifierConflict `json:"identifier_conflicts"`
+}
+type DuplicateTitleEvidence struct {
+	Ref             string `json:"ref"`
+	Title           string `json:"title"`
+	ComparisonTitle string `json:"comparison_title"`
+}
+type DuplicateTitleAdvisory struct {
+	Version       string                   `json:"version"`
+	CorpusVersion string                   `json:"corpus_version"`
+	DOI           string                   `json:"doi"`
+	Titles        []DuplicateTitleEvidence `json:"titles"`
 }
 type DuplicateAuthorEvidence struct {
 	Ref     string   `json:"ref"`
@@ -255,6 +268,12 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 	}
 	// Existing Corpus groups are proposals, even when based on a shared DOI.
 	// Only non-singleton groups represent proposed automatic membership.
+	titleByRef := make(map[string]corpus.DOITitleAdvisory, len(preview.TitleAdvisories))
+	for _, advisory := range preview.TitleAdvisories {
+		for _, title := range advisory.Titles {
+			titleByRef[title.Ref] = advisory
+		}
+	}
 	groupByRef := map[string]int{}
 	for i, study := range preview.Studies {
 		refs := make([]string, 0, len(study.Records))
@@ -263,7 +282,18 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 			groupByRef[r.OccurrenceRef] = i
 		}
 		if len(refs) > 1 {
-			result.Groups = append(result.Groups, classify(refs, preview.CandidatesTruncated))
+			group := classify(refs, preview.CandidatesTruncated)
+			for _, ref := range refs {
+				if advisory, ok := titleByRef[ref]; ok {
+					item := &DuplicateTitleAdvisory{Version: corpus.DOITitleAdvisoryVersion, CorpusVersion: corpusParserVersion, DOI: advisory.DOI, Titles: []DuplicateTitleEvidence{}}
+					for _, title := range advisory.Titles {
+						item.Titles = append(item.Titles, DuplicateTitleEvidence{Ref: title.Ref, Title: title.Title, ComparisonTitle: title.ComparisonTitle})
+					}
+					group.TitleAdvisory = item
+					break
+				}
+			}
+			result.Groups = append(result.Groups, group)
 		}
 	}
 	// Candidate graph components include every member of each existing group.
@@ -316,6 +346,20 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 	sort.Ints(keys)
 	for _, k := range keys {
 		entry := classify(components[k], preview.CandidatesTruncated)
+		seenDOI := map[string]bool{}
+		for _, ref := range entry.Members {
+			advisory, ok := titleByRef[ref]
+			if !ok || seenDOI[advisory.DOI] {
+				continue
+			}
+			seenDOI[advisory.DOI] = true
+			item := DuplicateTitleAdvisory{Version: corpus.DOITitleAdvisoryVersion, CorpusVersion: corpusParserVersion, DOI: advisory.DOI, Titles: []DuplicateTitleEvidence{}}
+			for _, title := range advisory.Titles {
+				item.Titles = append(item.Titles, DuplicateTitleEvidence{Ref: title.Ref, Title: title.Title, ComparisonTitle: title.ComparisonTitle})
+			}
+			entry.TitleAdvisories = append(entry.TitleAdvisories, item)
+		}
+		sort.Slice(entry.TitleAdvisories, func(i, j int) bool { return entry.TitleAdvisories[i].DOI < entry.TitleAdvisories[j].DOI })
 		if componentConflict[k] {
 			blockDuplicateGroup(&entry, "candidate identifier conflicts require individual review")
 		}

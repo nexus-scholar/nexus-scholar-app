@@ -51,6 +51,8 @@ github.com/ncruces/go-strftime v1.1.0 h1:vtPmPWMkb539RGV9WpWT9EwJGvrOCKvMNI4obWL
 github.com/ncruces/go-strftime v1.1.0/go.mod h1:yVaq7iwCN09vHRrKBrrflXT0M9tTMG2KmZ9Fj7xeG/g=
 github.com/nexus-scholar/scholar-corpus v0.1.1 h1:vzJkjo2nQx03nyw/DmnLxKZVn6BZTXuOKBnnGdiDBJQ=
 github.com/nexus-scholar/scholar-corpus v0.1.1/go.mod h1:mYOEohso+QurCDIG9/A5MzCJFeO4qB/UBAxh6st/ODc=
+github.com/nexus-scholar/scholar-corpus v0.2.0 h1:QhwL73wO4H+bAnKshWYWfDFyk8zudnVw6nGt340M1T8=
+github.com/nexus-scholar/scholar-corpus v0.2.0/go.mod h1:mYOEohso+QurCDIG9/A5MzCJFeO4qB/UBAxh6st/ODc=
 github.com/nexus-scholar/scholar-discovery v0.1.1 h1:QKkrHWL7CHRbY+LZHr+ZupsdornBrnE/XrtsAWVwOjI=
 github.com/nexus-scholar/scholar-discovery v0.1.1/go.mod h1:MEIHjhs93fVMceXSXQZMmxznTlrPdG2ZqU54YGnT0s8=
 github.com/redis/go-redis/v9 v9.23.0 h1:/TTVdJa8BRNsybwwGGnmiYktHNlUXtbOQxlWpHBPL3s=

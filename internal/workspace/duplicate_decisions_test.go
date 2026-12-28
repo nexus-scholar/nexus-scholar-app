@@ -3,6 +3,7 @@ package workspace
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -274,6 +275,64 @@ func TestDuplicateDecisionRetainsConflictingEvidence(t *testing.T) {
 	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", current.PreviewDigest)
 	if err != nil || snapshot.Resolution == nil {
 		t.Fatalf("reviewed conflict acceptance: %+v %v", snapshot, err)
+	}
+}
+
+func TestConnectedDecisionRetainsAllDOITitleAdvisories(t *testing.T) {
+	ctx, s, actor, w, d := acceptanceProtocolFixture(t)
+	p, err := s.CreatePreview(ctx, actor, w.ID, d.ID, d.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := s.ConfirmDraft(ctx, actor, w.ID, d.ID, "confirm", p.ID, p.Fingerprint, p.RequiredAcknowledgments)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := func(title, doi string) string {
+		return "TY  - JOUR\nTI  - " + title + "\nAU  - Lee\nPY  - 2024\nJO  - Journal\n" + doi + "ER  -\n"
+	}
+	data := record("Shared title", "DO  - 10.1000/a\n") + record("Alternate title A", "DO  - 10.1000/a\n") + record("Shared title", "") + record("Shared title", "DO  - 10.1000/b\n") + record("Alternate title B", "DO  - 10.1000/b\n")
+	if _, err = s.StageSource(ctx, actor, w.ID, receipt.ReviewID, "stage", "Synthetic", "test.ris", []byte(data)); err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.DuplicateReview.CandidateComponents) != 1 {
+		t.Fatalf("component fixture: %+v", before.DuplicateReview)
+	}
+	group := before.DuplicateReview.CandidateComponents[0]
+	if len(group.TitleAdvisories) != 2 {
+		t.Fatalf("component advisory evidence missing: %+v", group)
+	}
+	for i, doi := range []string{"10.1000/a", "10.1000/b"} {
+		advisory := group.TitleAdvisories[i]
+		if advisory.DOI != doi || advisory.CorpusVersion != corpusParserVersion || advisory.Version != "corpus-doi-title-advisory-v1" || len(advisory.Titles) != 2 || advisory.Titles[0].Ref == advisory.Titles[1].Ref {
+			t.Fatalf("invalid advisory provenance: %+v", advisory)
+		}
+	}
+	event, err := s.RecordDuplicateDecision(ctx, actor, w.ID, receipt.ReviewID, "decision", DuplicateDecisionInput{PreviewDigest: before.PreviewDigest, Members: group.Members, Action: "confirm", Representative: group.Members[0], Rationale: "Reviewed both DOI groups"})
+	if err != nil || len(event.Group.TitleAdvisories) != 2 {
+		t.Fatalf("decision evidence: %+v %v", event, err)
+	}
+	current, err := s.PreviewCorpus(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := s.AcceptCorpus(ctx, actor, w.ID, receipt.ReviewID, "accept", current.PreviewDigest)
+	if err != nil || snapshot.Resolution == nil {
+		t.Fatalf("accept: %+v %v", snapshot, err)
+	}
+	if len(snapshot.Resolution.Groups) != 1 || snapshot.Resolution.Groups[0].Fields == nil || snapshot.Resolution.Groups[0].Fields.DecisionID != event.ID {
+		t.Fatalf("snapshot does not bind decision: %+v", snapshot.Resolution)
+	}
+	if _, err = s.GetCorpusSnapshot(ctx, actor, w.ID, receipt.ReviewID); err != nil {
+		t.Fatal(err)
+	}
+	history, err := s.ListDuplicateDecisions(ctx, actor, w.ID, receipt.ReviewID)
+	if err != nil || len(history) != 1 || !reflect.DeepEqual(history[0].Group.TitleAdvisories, event.Group.TitleAdvisories) {
+		t.Fatalf("reopened audit evidence: %+v %v", history, err)
 	}
 }
 

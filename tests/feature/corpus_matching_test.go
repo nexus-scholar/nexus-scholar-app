@@ -129,7 +129,7 @@ func TestResearchCorpusMatchingAndScreening(t *testing.T) {
 	wantCandidate := workspace.CorpusCandidate{Conflicts: []string{}, Left: records[1].OccurrenceRef, Right: records[3].OccurrenceRef,
 		Evidence: []workspace.CorpusEvidence{{Rule: corpus.RuleTitleAuthorYear, Title: "canopy segmentation", FirstAuthor: "lee", YearDelta: 1}}}
 
-	matching := workspace.CorpusMatching{ParserVersion: "github.com/nexus-scholar/scholar-corpus@v0.1.1", MatchProfile: compatDedupVersion, MaxCandidates: 10000, Candidates: []workspace.CorpusCandidate{wantCandidate}}
+	matching := workspace.CorpusMatching{ParserVersion: "github.com/nexus-scholar/scholar-corpus@v0.2.0", MatchProfile: compatDedupVersion, MaxCandidates: 10000, Candidates: []workspace.CorpusCandidate{wantCandidate}}
 	if !reflect.DeepEqual(preview.CorpusMatching, matching) {
 		t.Fatalf("matching evidence: %+v", preview.CorpusMatching)
 	}

@@ -628,6 +628,30 @@ test('connected conflict replaces eligibility and links to its provenance', asyn
     await expect(component).toContainText('Bridge · record 1: 10.1000/a');
     await expect(component).toContainText('Bridge · record 4: 10.1000/b');
 });
+test('connected assessment shows all constituent DOI title advisories', async ({ app }) => {
+    const ids = await app.evaluate(seedReview, { intent });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    const record = (title, doi) =>
+        `TY  - JOUR\nTI  - ${title}\nAU  - Lee\nPY  - 2024\nJO  - Journal\n${doi ? `DO  - ${doi}\n` : ''}ER  -\n`;
+    const records =
+        record('Shared title', '10.1000/a') +
+        record('Alternate title A', '10.1000/a') +
+        record('Shared title', '') +
+        record('Shared title', '10.1000/b') +
+        record('Alternate title B', '10.1000/b');
+    await app.getByLabel('Source label').fill('Synthetic bridge');
+    await app
+        .locator('#corpus-source-file')
+        .setInputFiles({ name: 'bridge.ris', mimeType: 'text/plain', buffer: Buffer.from(records) });
+    await button(app, 'Stage source').click();
+    const component = app.locator('#duplicate-component-0');
+    await component.locator('summary').click();
+    await expect(component.getByText(/Different titles share DOI 10.1000\/a/)).toBeVisible();
+    await expect(component.getByText(/Different titles share DOI 10.1000\/b/)).toBeVisible();
+    await expect(component.getByText(/Synthetic bridge · record 2/).first()).toBeVisible();
+    await expect(component.getByText(/Synthetic bridge · record 5/).first()).toBeVisible();
+});
 test('connected evidence opens on another assessment page', async ({ app }) => {
     const ids = await app.evaluate(seedReview, { intent });
     await app.reload();

@@ -11,7 +11,7 @@ import (
 	"github.com/nexus-scholar/scholar-corpus/corpus"
 )
 
-const corpusParserVersion = "github.com/nexus-scholar/scholar-corpus@v0.1.1"
+const corpusParserVersion = "github.com/nexus-scholar/scholar-corpus@v0.2.0"
 
 var ErrCorpusParser = errors.New("incompatible staged corpus parser")
 
@@ -135,7 +135,12 @@ func matchCorpus(ctx context.Context, tx *sql.Tx, reviewID, protocol string, row
 	if err != nil {
 		return CorpusPreview{}, "", err
 	}
+	advisories, err := corpus.AssessDOIGroupTitles(inputs, result)
+	if err != nil {
+		return CorpusPreview{}, "", err
+	}
 	preview := CorpusPreview{
+		TitleAdvisories: advisories,
 		CorpusMatching: CorpusMatching{
 			ParserVersion: corpusParserVersion, MatchProfile: result.Profile, MaxCandidates: corpus.DefaultMaxCandidates,
 			Candidates: candidateEvidence(result.Candidates), CandidatesTruncated: result.CandidatesTruncated,
