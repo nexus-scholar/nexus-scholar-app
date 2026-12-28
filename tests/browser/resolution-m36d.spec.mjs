@@ -73,8 +73,17 @@ test('reviewed sources survive acceptance and a screening vote survives reopenin
         .getByRole('button', { name: /^Include/ })
         .click();
     await expect(app.getByLabel('1 of 2 studies decided')).toBeVisible();
+    await app.route('**/corpus/preview', (route) =>
+        route.fulfill({ status: 409, json: { detail: { message: 'Older parser' } } }),
+    );
+    await app.route('**/corpus/sources', (route) =>
+        route.fulfill({ status: 503, json: { detail: { message: 'Source list unavailable' } } }),
+    );
     await app.reload();
-    await openReview(app, ids, 'Screening');
+    await openReview(app, ids, 'Corpus');
+    await expect(app.getByText('Source list unavailable')).toBeVisible();
+    await expect(button(app, 'Open screening')).toBeVisible();
+    await button(app, 'Open screening').click();
     await button(app, 'Open or resume screening').click();
     await expect(app.getByLabel('1 of 2 studies decided')).toBeVisible();
     await expect(batch).toHaveText(batchId);
@@ -84,4 +93,26 @@ test('reviewed sources survive acceptance and a screening vote survives reopenin
         .click();
     const queue = app.locator('[aria-label="Screening queue"] ol button');
     await expect(queue.filter({ hasText: votedTitle })).toContainText('INCLUDE');
+    await app.unroute('**/corpus/sources');
+    let releaseSource;
+    const sourceGate = new Promise((resolve) => {
+        releaseSource = resolve;
+    });
+    await app.route('**/corpus/sources', async (route) => {
+        await sourceGate;
+        await route.abort();
+    });
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await expect(button(app, 'Open screening')).toBeVisible();
+    await button(app, 'Open screening').click();
+    await button(app, 'Open or resume screening').click();
+    await app
+        .locator('[aria-label="Queue view"]')
+        .getByRole('button', { name: /Decided/ })
+        .click();
+    await expect(app.locator('[aria-label="Screening queue"] ol button').filter({ hasText: votedTitle })).toContainText(
+        'INCLUDE',
+    );
+    releaseSource();
 });

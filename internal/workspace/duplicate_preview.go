@@ -44,6 +44,7 @@ type DuplicateOccurrenceEvidence struct {
 
 type DuplicateReviewGroup struct {
 	TitleAdvisory       *DuplicateTitleAdvisory       `json:"title_advisory,omitempty"`
+	TitleAdvisories     []DuplicateTitleAdvisory      `json:"title_advisories,omitempty"`
 	AuthorConflicts     []DuplicateAuthorEvidence     `json:"author_conflicts,omitempty"`
 	ConnectedComponent  *int                          `json:"connected_component,omitempty"`
 	Members             []string                      `json:"members"`
@@ -345,6 +346,20 @@ func assessPreview(ctx context.Context, tx *sql.Tx, reviewID string, rows []corp
 	sort.Ints(keys)
 	for _, k := range keys {
 		entry := classify(components[k], preview.CandidatesTruncated)
+		seenDOI := map[string]bool{}
+		for _, ref := range entry.Members {
+			advisory, ok := titleByRef[ref]
+			if !ok || seenDOI[advisory.DOI] {
+				continue
+			}
+			seenDOI[advisory.DOI] = true
+			item := DuplicateTitleAdvisory{Version: corpus.DOITitleAdvisoryVersion, CorpusVersion: corpusParserVersion, DOI: advisory.DOI, Titles: []DuplicateTitleEvidence{}}
+			for _, title := range advisory.Titles {
+				item.Titles = append(item.Titles, DuplicateTitleEvidence{Ref: title.Ref, Title: title.Title, ComparisonTitle: title.ComparisonTitle})
+			}
+			entry.TitleAdvisories = append(entry.TitleAdvisories, item)
+		}
+		sort.Slice(entry.TitleAdvisories, func(i, j int) bool { return entry.TitleAdvisories[i].DOI < entry.TitleAdvisories[j].DOI })
 		if componentConflict[k] {
 			blockDuplicateGroup(&entry, "candidate identifier conflicts require individual review")
 		}

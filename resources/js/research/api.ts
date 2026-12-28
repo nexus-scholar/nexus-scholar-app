@@ -240,13 +240,15 @@ export type CorpusMatching = {
         conflicts: string[];
     }[];
 };
+type DuplicateTitleAdvisory = {
+    version: string;
+    corpus_version: string;
+    doi: string;
+    titles: { ref: string; title: string; comparison_title: string }[];
+};
 export type DuplicateReviewGroup = {
-    title_advisory?: {
-        version: string;
-        corpus_version: string;
-        doi: string;
-        titles: { ref: string; title: string; comparison_title: string }[];
-    };
+    title_advisory?: DuplicateTitleAdvisory;
+    title_advisories?: DuplicateTitleAdvisory[];
     connected_component?: number;
     author_conflicts?: { ref: string; authors: string[] }[];
     members: string[];
