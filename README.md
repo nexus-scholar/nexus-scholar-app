@@ -48,4 +48,4 @@ That boundary is intentional: public work should clarify the system without turn
 - Personal GitHub account: [mbsoft31](https://github.com/mbsoft31)
 - Nexus Scholar organization: [github.com/nexus-scholar](https://github.com/nexus-scholar)
 
-For the local-first application in this repository, see the [application guide](APPLICATION.md).
+For the local-first application in this repository, see the [application guide](https://github.com/nexus-scholar/nexus-scholar/blob/main/APPLICATION.md).
