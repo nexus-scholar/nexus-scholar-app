@@ -241,6 +241,12 @@ export type CorpusMatching = {
     }[];
 };
 export type DuplicateReviewGroup = {
+    title_advisory?: {
+        version: string;
+        corpus_version: string;
+        doi: string;
+        titles: { ref: string; title: string; comparison_title: string }[];
+    };
     connected_component?: number;
     author_conflicts?: { ref: string; authors: string[] }[];
     members: string[];

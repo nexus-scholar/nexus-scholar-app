@@ -189,7 +189,15 @@ export default function CorpusPanel({
             setSources(listed.items ?? []);
             setPreview(nextPreview);
         } catch (e) {
-            setMessage((e as Error).message);
+            try {
+                const acceptedSnapshot = await request<CorpusSnapshot>(`${corpusPath}/snapshot`);
+                const listed = await request<{ items: CorpusSource[] }>(`${corpusPath}/sources`);
+                setSources(listed.items ?? []);
+                setPreview(null);
+                onSnapshot(acceptedSnapshot);
+            } catch {
+                setMessage((e as Error).message);
+            }
             return;
         } finally {
             hasLoaded.current = true;
@@ -1797,6 +1805,30 @@ function DuplicateAssessment({
                         {group.notes.map((note, i) => (
                             <p key={i}>{note}</p>
                         ))}
+                        {group.title_advisory && (
+                            <div>
+                                <p>
+                                    Different titles share DOI {group.title_advisory.doi}. Review the sources; this is
+                                    advisory, not a decision.
+                                </p>
+                                <p>
+                                    {group.title_advisory.corpus_version} · {group.title_advisory.version}
+                                </p>
+                                <ul>
+                                    {group.title_advisory.titles.map((title) => {
+                                        const source = evidence.get(title.ref);
+                                        return (
+                                            <li key={title.ref}>
+                                                {source
+                                                    ? `${sourceLabels.get(source.source_id) ?? source.source_name} · record ${source.position} · source ${source.source_id}`
+                                                    : title.ref}
+                                                : {title.title} (comparison: {title.comparison_title})
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </div>
+                        )}
                         {(group.author_conflicts?.length ?? 0) > 0 && (
                             <div>
                                 <p>Different author lists across records</p>

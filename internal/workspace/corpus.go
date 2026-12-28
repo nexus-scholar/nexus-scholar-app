@@ -84,6 +84,7 @@ type CorpusStudy struct {
 }
 
 type CorpusPreview struct {
+	TitleAdvisories    []corpus.DOITitleAdvisory  `json:"-"`
 	DecisionResolution *DecisionResolutionPreview `json:"decision_resolution,omitempty"`
 	DuplicateReview    *DuplicateReviewPreview    `json:"duplicate_review,omitempty"`
 	CorpusMatching

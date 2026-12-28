@@ -28,6 +28,9 @@ test('reviewed sources survive acceptance and a screening vote survives reopenin
         buffer: Buffer.from(records),
     });
     await button(app, 'Stage source').click();
+    await app.getByText(/Proposed group 1 · individual review/).click();
+    await expect(app.getByText(/Different titles share DOI 10.1000\/a/)).toBeVisible();
+    await expect(app.getByText(/corpus-doi-title-advisory-v1/)).toBeVisible();
     await app.getByLabel('Group to review').selectOption({ index: 1 });
     await app.getByLabel('Decision', { exact: true }).selectOption('confirm');
     await app.getByLabel('Preferred record').selectOption({ index: 1 });
@@ -44,6 +47,13 @@ test('reviewed sources survive acceptance and a screening vote survives reopenin
     await app.getByText('Resolved field sources', { exact: true }).filter({ visible: true }).click();
     await expect(app.getByText(/year: 2024.*preferred record fallback/).filter({ visible: true })).toBeVisible();
     await expect(app.getByText(/title: Chosen title.*chosen/).filter({ visible: true })).toBeVisible();
+    await app.route('**/corpus/preview', (route) =>
+        route.fulfill({ status: 409, json: { detail: { message: 'Older parser' } } }),
+    );
+    await app.reload();
+    await openReview(app, ids, 'Corpus');
+    await expect(button(app, 'Open screening')).toBeVisible();
+    await app.unroute('**/corpus/preview');
     await button(app, 'Open screening').click();
     await button(app, 'Open or resume screening').click();
     await app.getByText('Record details and event history').click();

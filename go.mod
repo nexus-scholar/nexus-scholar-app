@@ -5,7 +5,7 @@ go 1.27.5
 ignore ./node_modules
 
 require (
-	github.com/nexus-scholar/scholar-corpus v0.1.1
+	github.com/nexus-scholar/scholar-corpus v0.2.0
 	github.com/nexus-scholar/scholar-discovery v0.1.1
 	go.laravel.com v0.2.0
 	golang.org/x/sys v0.50.0
