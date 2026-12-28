@@ -50,7 +50,7 @@ test('private draft never transfers to another area or evidence', async ({ app }
         await app.mouse.up();
     };
     await draw();
-    await app.getByRole('button', { name: 'Add private note' }).click();
+    await app.getByRole('button', { name: 'Note' }).click();
     await app.getByLabel('Private note').fill('passage A');
     app.once('dialog', (dialog) => dialog.dismiss());
     await app.getByRole('button', { name: 'Next page' }).click();
@@ -62,7 +62,7 @@ test('private draft never transfers to another area or evidence', async ({ app }
     await app.getByRole('button', { name: 'Close note' }).click();
     app.once('dialog', (dialog) => dialog.accept());
     await draw(190);
-    await app.getByRole('button', { name: 'Add private note' }).click();
+    await app.getByRole('button', { name: 'Note' }).click();
     await expect(app.getByLabel('Private note')).toHaveValue('');
     await app.getByLabel('Private note').fill('passage B');
     app.once('dialog', (dialog) => dialog.accept());
@@ -74,7 +74,7 @@ test('private draft never transfers to another area or evidence', async ({ app }
         el.style.height = '400px';
     });
     await draw();
-    await app.getByRole('button', { name: 'Add private note' }).click();
+    await app.getByRole('button', { name: 'Note' }).click();
     await expect(app.getByLabel('Private note')).toHaveValue('');
     await app.getByLabel('Private note').fill('unsaved passage C');
     app.once('dialog', (dialog) => dialog.accept());
@@ -119,10 +119,12 @@ test('starting another area hides the saved note and canceled marks cannot be sa
         return route.fulfill({ json: {} });
     });
     await app.goto(new URL('/research/reader', app.url()).href);
-    await app.getByText('Personal library (1)').click();
+    await app.getByRole('button', { name: 'My library' }).click();
     const reopen = app.getByRole('button', { name: 'Reopen', exact: true });
     await reopen.click();
-    await expect(app.getByText('Private note: saved note A')).toBeVisible();
+    await expect(
+        app.getByRole('complementary', { name: 'Annotations' }).getByText('saved note A', { exact: true }),
+    ).toBeVisible();
     await expect(app.getByLabel('Selected area')).toBeVisible();
     const image = app.getByAltText('PDF page 1');
     await image.evaluate((el) => {
@@ -130,7 +132,9 @@ test('starting another area hides the saved note and canceled marks cannot be sa
         el.style.height = '400px';
     });
     await app.getByRole('button', { name: 'Mark area' }).click();
-    await expect(app.getByText('Private note: saved note A')).toHaveCount(0);
+    await expect(
+        app.getByRole('complementary', { name: 'Annotations' }).getByText('saved note A', { exact: true }),
+    ).toHaveCount(0);
     await expect(app.getByLabel('Selected area')).toHaveCount(0);
     const bounds = await image.boundingBox();
     await app.mouse.move(bounds.x + 190, bounds.y + 190);
@@ -143,11 +147,14 @@ test('starting another area hides the saved note and canceled marks cannot be sa
     await app.mouse.down();
     await app.mouse.move(bounds.x + 270, bounds.y + 270);
     await app.mouse.up();
-    await app.getByRole('button', { name: 'Add private note' }).click();
+    await app.getByRole('button', { name: 'Note' }).click();
     await expect(app.getByLabel('Private note')).toHaveValue('');
+    await app.getByRole('button', { name: 'My library' }).click();
     app.once('dialog', (dialog) => dialog.accept());
     await reopen.click();
-    await expect(app.getByText('Private note: saved note A')).toBeVisible();
+    await expect(
+        app.getByRole('complementary', { name: 'Annotations' }).getByText('saved note A', { exact: true }),
+    ).toBeVisible();
     await expect(app.getByLabel('Selected area')).toBeVisible();
 });
 

@@ -1,0 +1,407 @@
+.reader-app {
+    height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    overflow: hidden;
+    background: #edf0f2;
+    color: #22384a;
+    font:
+        14px/1.45 'Segoe UI',
+        Arial,
+        sans-serif;
+}
+.reader-app button,
+.reader-app input,
+.reader-app textarea {
+    font: inherit;
+    color: inherit;
+}
+.reader-app button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 6px 9px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.reader-app button:disabled {
+    opacity: 0.48;
+    cursor: default;
+}
+.reader-app button:not(:disabled):hover,
+.reader-app button[aria-pressed='true'] {
+    background: #e5eef3;
+    color: #143d59;
+}
+.reader-app button:focus-visible,
+.reader-app a:focus-visible,
+.reader-stage:focus-visible {
+    outline: 2px solid #c38720;
+    outline-offset: 2px;
+}
+.reader-app svg {
+    width: 17px;
+    height: 17px;
+    stroke-width: 1.7;
+    flex: none;
+}
+.reader-controls {
+    position: absolute;
+    inset: 0 0 auto;
+    z-index: 20;
+    transition: transform 0.2s ease;
+    box-shadow: 0 1px 2px #18304018;
+}
+.reader-controls[data-hidden='true'] {
+    transform: translateY(-100%);
+}
+
+.reader-brandbar,
+.reader-toolbar,
+.reader-group,
+.reader-panel-heading,
+.reader-footer {
+    display: flex;
+    align-items: center;
+}
+.reader-brandbar {
+    min-height: 48px;
+    padding: 7px 20px;
+    gap: 10px;
+    background: #1e394f;
+    color: white;
+}
+.reader-brandbar button:not(:disabled):hover {
+    color: white;
+    background: #ffffff1c;
+}
+.reader-brandbar a {
+    color: #eaf3f7;
+    font-size: 13px;
+    text-decoration: none;
+    white-space: nowrap;
+}
+.reader-logo {
+    display: grid;
+    place-items: center;
+    width: 29px;
+    height: 29px;
+    background: #ead9ac;
+    color: #193449;
+    border-radius: 6px;
+    font: 20px Georgia;
+    flex: none;
+}
+.reader-brand {
+    font: 21px Georgia;
+    letter-spacing: -0.6px;
+    white-space: nowrap;
+}
+.reader-filename {
+    margin: auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #eff6fa;
+}
+.reader-badge {
+    font-size: 12px;
+    color: #d9e7ed;
+    white-space: nowrap;
+}
+.reader-toolbar {
+    min-height: 48px;
+    padding: 5px 15px;
+    gap: 9px;
+    background: white;
+    border-bottom: 1px solid #ced7de;
+    overflow-x: auto;
+}
+.reader-group {
+    gap: 2px;
+    border-left: 1px solid #dce3e7;
+    padding-left: 9px;
+    white-space: nowrap;
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+}
+.reader-annotations {
+    margin-left: auto;
+}
+.reader-body {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    position: relative;
+}
+.reader-stage {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    overflow: auto;
+    padding: 120px 0 55px;
+    scrollbar-gutter: stable both-edges;
+}
+.reader-sheet {
+    position: relative;
+    margin: 0 auto;
+    box-shadow:
+        0 1px 5px #1f364123,
+        0 0 0 1px #17314413;
+    background: #fff;
+}
+.reader-sheet img {
+    display: block;
+    width: 100%;
+    max-width: none;
+    user-select: none;
+}
+.reader-sheet img.reader-marking {
+    cursor: crosshair;
+    touch-action: none;
+}
+.reader-selection {
+    mix-blend-mode: multiply;
+    position: absolute;
+    pointer-events: none;
+    border: 2px solid #b27a0f;
+    background: #ffebac60;
+}
+.reader-context {
+    position: fixed;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    z-index: 12;
+    width: max-content;
+    max-width: calc(100vw - 18px);
+    padding: 4px;
+    border-radius: 8px;
+    background: #203648;
+    color: #fff;
+    box-shadow: 0 3px 12px #1e303026;
+}
+.reader-context button:not(:disabled):hover {
+    background: #ffffff1c;
+    color: white;
+}
+.reader-context button:first-child svg {
+    color: #ffdb78;
+}
+.reader-context button:nth-child(2) svg {
+    color: #9be2cb;
+}
+.reader-empty {
+    max-width: 480px;
+    margin: 50px auto;
+    padding: 24px;
+    color: #586a77;
+}
+.reader-empty h1 {
+    font: 26px Georgia;
+    color: #22384a;
+}
+.reader-instruction {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    width: max-content;
+    max-width: 90%;
+    margin: 0 auto 8px;
+    padding: 5px 10px;
+    border-radius: 5px;
+    background: #fff9e8;
+    color: #604813;
+}
+.reader-error {
+    max-width: 600px;
+    margin: 0 auto 14px;
+    padding: 10px;
+    border-radius: 5px;
+    background: #fff0ef;
+    color: #8e2420;
+}
+.reader-panel {
+    flex: none;
+    width: 300px;
+    overflow: auto;
+    border-left: 1px solid #dae2e7;
+    background: white;
+    padding: 116px 20px 30px;
+}
+.reader-panel-heading {
+    justify-content: space-between;
+    margin-bottom: 16px;
+}
+.reader-panel h2 {
+    font: 23px Georgia;
+    margin: 0;
+}
+.reader-panel p {
+    color: #586a77;
+}
+.reader-panel label {
+    display: block;
+    font-size: 13px;
+}
+.reader-panel textarea,
+.reader-panel input {
+    display: block;
+    width: 100%;
+    margin: 6px 0 12px;
+    padding: 9px;
+    border: 1px solid #bccbd5;
+    border-radius: 6px;
+    background: white;
+}
+.reader-panel textarea {
+    height: 120px;
+    resize: vertical;
+}
+.reader-app .reader-primary {
+    background: #20455f;
+    color: white;
+}
+.reader-app .reader-primary:not(:disabled):hover {
+    background: #15364d;
+    color: white;
+}
+.reader-library-item {
+    border-top: 1px solid #dce3e7;
+    padding: 12px 0;
+    overflow-wrap: anywhere;
+}
+.reader-library-item strong {
+    font-size: 13px;
+    color: #386254;
+}
+.reader-library-item p {
+    white-space: pre-wrap;
+}
+.reader-footer {
+    flex: none;
+    justify-content: space-between;
+    min-height: 29px;
+    padding: 5px 18px;
+    gap: 12px;
+    border-top: 1px solid #d9dfe4;
+    background: white;
+    color: #586a77;
+    font-size: 12px;
+}
+@media (max-width: 930px) {
+    .reader-brand {
+        font-size: 18px;
+    }
+    .reader-toolbar {
+        gap: 3px;
+    }
+    .reader-panel {
+        width: 260px;
+    }
+}
+@media (max-width: 680px) {
+    .reader-brandbar {
+        padding: 7px 10px;
+        gap: 6px;
+    }
+    .reader-filename {
+        display: none;
+    }
+    .reader-brand {
+        margin-right: auto;
+    }
+    .reader-toolbar {
+        padding: 4px 8px;
+    }
+    .reader-app button {
+        padding: 6px;
+        font-size: 12px;
+    }
+    .reader-panel {
+        position: absolute;
+        right: 0;
+        top: 0;
+        bottom: 0;
+        z-index: 14;
+        width: min(300px, 86vw);
+        padding-top: 110px;
+        box-shadow: 0 0 16px #18304019;
+    }
+    .reader-stage {
+        scrollbar-gutter: auto;
+    }
+    .reader-footer {
+        font-size: 11px;
+        padding: 5px 10px;
+    }
+    .reader-footer span:first-child {
+        display: none;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .reader-controls {
+        transition: none;
+    }
+}
+
+.reader-brandbar a {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border-left: 1px solid #ffffff45;
+    padding-left: 12px;
+}
+@media (max-width: 600px) {
+    .reader-action-label {
+        display: none;
+    }
+    .reader-toolbar {
+        gap: 2px;
+        padding: 4px 5px;
+    }
+    .reader-page-count {
+        white-space: normal;
+        text-align: center;
+        line-height: 1.15;
+    }
+    .reader-toolbar button {
+        padding: 5px;
+        min-height: 32px;
+    }
+    .reader-group {
+        padding-left: 3px;
+        gap: 0;
+    }
+    .reader-brandbar {
+        gap: 4px;
+    }
+    .reader-brandbar button {
+        gap: 4px;
+    }
+}
+@media (max-width: 410px) {
+    .reader-brand {
+        display: none;
+    }
+}
+
+.reader-cursor {
+    position: absolute;
+    width: 13px;
+    height: 13px;
+    transform: translate(-50%, -50%);
+    border: 2px solid #20455f;
+    border-radius: 50%;
+    background: #fff9;
+    pointer-events: none;
+}

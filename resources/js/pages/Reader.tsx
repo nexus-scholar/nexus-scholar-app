@@ -1,5 +1,21 @@
 import { Head } from '@inertiajs/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+    ArrowLeft,
+    Library,
+    FolderOpen,
+    ChevronLeft,
+    ChevronRight,
+    Minus,
+    Plus,
+    Scan,
+    NotebookPen,
+    StickyNote,
+    Bookmark,
+    X,
+    LogOut,
+} from 'lucide-react';
+import '../research/reader.css';
 import { request, xsrfToken } from '../research/api';
 
 type Item = { id: string; name: string; page: number; note: string };
@@ -22,6 +38,9 @@ type Frame = {
     selection?: number[];
 };
 type Rect = [number, number, number, number];
+type MarkStart =
+    | { kind: 'pointer'; pointerId: number; point: [number, number] }
+    | { kind: 'keyboard'; point: [number, number] };
 const root = '/api/v1/research/reader';
 const post = <T,>(action: string, body: object) => request<T>(`${root}/${action}`, 'POST', JSON.stringify(body));
 
@@ -34,15 +53,24 @@ export default function Reader() {
     const [width, setWidth] = useState(900);
     const [selection, setSelection] = useState<Rect | null>(null);
     const [preview, setPreview] = useState<Rect | null>(null);
+    const [keyboardCursor, setKeyboardCursor] = useState<[number, number] | null>(null);
     const [note, setNote] = useState('');
-    const [showNote, setShowNote] = useState(false);
+    const [panel, setPanel] = useState<'file' | 'library' | 'note' | 'annotations' | null>('file');
+    const [barsHidden, setBarsHidden] = useState(false);
+    const [stageWidth, setStageWidth] = useState(900);
+    const [baseWidth, setBaseWidth] = useState(900);
+    const [contextPosition, setContextPosition] = useState({ left: 0, top: 0, visible: false });
     const [marking, setMarking] = useState(false);
     const [showSaved, setShowSaved] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [status, setStatus] = useState('Temporary: opening a PDF does not save it.');
     const img = useRef<HTMLImageElement>(null);
-    const drag = useRef<[number, number] | null>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const controls = useRef<HTMLDivElement>(null);
+    const lastScroll = useRef(0);
+    const scrollDistance = useRef(0);
+    const markStart = useRef<MarkStart | null>(null);
     const sequence = useRef(0);
     const activeSession = useRef<string | null>(null);
     const mounted = useRef(true);
@@ -107,11 +135,12 @@ export default function Reader() {
     }, [dirty]);
     const discard = () => !dirty || window.confirm('Discard the unsaved selection and private note?');
     const clear = () => {
-        drag.current = null;
+        markStart.current = null;
+        setKeyboardCursor(null);
         setSelection(null);
         setPreview(null);
         setNote('');
-        setShowNote(false);
+        setPanel((current) => (current === 'note' ? null : current));
         setMarking(false);
     };
     async function run(fn: () => Promise<void>) {
@@ -158,6 +187,8 @@ export default function Reader() {
             clear();
             setPath('');
             setDoc(d);
+            setBaseWidth(d.width);
+            setPanel(d.note ? 'annotations' : null);
             setShowSaved(Boolean(d.evidence));
             setStatus(id ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
             await render(d, d.page, d.width);
@@ -167,6 +198,7 @@ export default function Reader() {
     async function navigate(p: number, w = width) {
         if (!doc || !discard()) return;
         clear();
+        if (panel === 'note') setPanel(null);
         setStatus(doc.evidence ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
         setWidth(w);
         await run(() => render(doc, p, w));
@@ -178,6 +210,7 @@ export default function Reader() {
         ++sequence.current;
         clear();
         setDoc(null);
+        setPanel('file');
         setFrame(null);
         setStatus('Temporary reader closed.');
         await run(async () => {
@@ -194,21 +227,22 @@ export default function Reader() {
         return [x, y];
     }
     function start(e: React.PointerEvent<HTMLImageElement>) {
-        if (!marking || busy || !e.isPrimary || drag.current) return;
+        if (!marking || busy || !e.isPrimary || markStart.current) return;
         if (!discard()) return;
         clear();
         setMarking(true);
         const p = point(e);
         if (p) {
-            drag.current = p;
+            markStart.current = { kind: 'pointer', pointerId: e.pointerId, point: p };
             e.currentTarget.setPointerCapture(e.pointerId);
         }
     }
     function move(e: React.PointerEvent<HTMLImageElement>) {
-        if (!drag.current) return;
+        const owner = markStart.current;
+        if (busy || owner?.kind !== 'pointer' || owner.pointerId !== e.pointerId) return;
         const b = point(e);
         if (!b) return;
-        const a = drag.current;
+        const a = owner.point;
         setPreview([
             Math.floor(Math.min(a[0], b[0])),
             Math.floor(Math.min(a[1], b[1])),
@@ -216,12 +250,17 @@ export default function Reader() {
             Math.ceil(Math.max(a[1], b[1])),
         ]);
     }
-    function end(e: React.PointerEvent<HTMLImageElement>) {
-        if (!drag.current) return;
-        const a = drag.current,
-            b = point(e);
-        drag.current = null;
+    function finishPointer(e: React.PointerEvent<HTMLImageElement>) {
+        const owner = markStart.current;
+        if (owner?.kind !== 'pointer' || owner.pointerId !== e.pointerId) return;
+        markStart.current = null;
         setPreview(null);
+        return owner.point;
+    }
+    function end(e: React.PointerEvent<HTMLImageElement>) {
+        const a = finishPointer(e);
+        if (!a || busy) return;
+        const b = point(e);
         if (!b) return;
         const r: Rect = [
             Math.floor(Math.min(a[0], b[0])),
@@ -234,6 +273,68 @@ export default function Reader() {
             setMarking(false);
             setStatus('Unsaved selection.');
         }
+    }
+    function markWithKeyboard(e: React.KeyboardEvent<HTMLImageElement>) {
+        if (!marking || !frame || busy) return;
+        const arrows: Record<string, [number, number]> = {
+            ArrowLeft: [-1, 0],
+            ArrowRight: [1, 0],
+            ArrowUp: [0, -1],
+            ArrowDown: [0, 1],
+        };
+        const current = keyboardCursor ?? [Math.floor(frame.width / 2), Math.floor(frame.height / 2)];
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            clear();
+            setStatus(doc?.evidence ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
+            return;
+        }
+        const owner = markStart.current;
+        if (owner?.kind === 'pointer') {
+            if (e.key === 'Enter' || arrows[e.key]) e.preventDefault();
+            return;
+        }
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            if (!owner) {
+                markStart.current = { kind: 'keyboard', point: current };
+                setKeyboardCursor(current);
+                return;
+            }
+            const start = owner.point;
+            const r: Rect = [
+                Math.min(start[0], current[0]),
+                Math.min(start[1], current[1]),
+                Math.max(start[0], current[0]),
+                Math.max(start[1], current[1]),
+            ];
+            if (r[2] - r[0] >= 3 && r[3] - r[1] >= 3) {
+                markStart.current = null;
+                setKeyboardCursor(null);
+                setPreview(null);
+                setSelection(r);
+                setMarking(false);
+                setStatus('Unsaved selection.');
+            }
+            return;
+        }
+        const step = arrows[e.key];
+        if (!step) return;
+        e.preventDefault();
+        const scale = e.shiftKey ? 10 : 1;
+        const next: [number, number] = [
+            Math.max(0, Math.min(frame.width, current[0] + step[0] * scale)),
+            Math.max(0, Math.min(frame.height, current[1] + step[1] * scale)),
+        ];
+        setKeyboardCursor(next);
+        const start = owner?.point;
+        if (start)
+            setPreview([
+                Math.min(start[0], next[0]),
+                Math.min(start[1], next[1]),
+                Math.max(start[0], next[0]),
+                Math.max(start[1], next[1]),
+            ]);
     }
     async function save() {
         if (!doc || !frame || !selection) return;
@@ -249,6 +350,7 @@ export default function Reader() {
             });
             const updated = { ...doc, evidence: saved.id, page, note };
             setDoc(updated);
+            setPanel(note ? 'annotations' : null);
             setShowSaved(true);
             clear();
             setStatus(note ? 'Saved to your personal library with a private note.' : 'Saved to your personal library.');
@@ -258,202 +360,445 @@ export default function Reader() {
     }
     const visible =
         preview || selection || (showSaved && !marking ? (frame?.selection as Rect | undefined) : undefined);
+    const displayWidth = frame ? (Math.min(760, baseWidth, Math.max(180, stageWidth - 48)) * width) / baseWidth : 0;
+    useLayoutEffect(() => {
+        const el = stage.current;
+        if (!el) return;
+        const observer = new ResizeObserver(() => setStageWidth(el.clientWidth));
+        observer.observe(el);
+        setStageWidth(el.clientWidth);
+        return () => observer.disconnect();
+    }, []);
+    useLayoutEffect(() => {
+        const image = img.current;
+        const container = stage.current;
+        if (!image || !container || !frame || !marking || !keyboardCursor || markStart.current?.kind === 'pointer')
+            return;
+        const bounds = image.getBoundingClientRect();
+        const viewport = container.getBoundingClientRect();
+        const chromeHeight = barsHidden ? 0 : (controls.current?.offsetHeight ?? 0);
+        const pointX = bounds.left + (keyboardCursor[0] / frame.width) * bounds.width;
+        const pointY = bounds.top + (keyboardCursor[1] / frame.height) * bounds.height;
+        const left = viewport.left + container.clientLeft + 16;
+        const right = viewport.left + container.clientLeft + container.clientWidth - 16;
+        const top = viewport.top + chromeHeight + 16;
+        const bottom = viewport.top + container.clientTop + container.clientHeight - 16;
+        const dx = pointX < left ? pointX - left : pointX > right ? pointX - right : 0;
+        const dy = pointY < top ? pointY - top : pointY > bottom ? pointY - bottom : 0;
+        if (dx || dy) {
+            container.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+            lastScroll.current = container.scrollTop;
+            scrollDistance.current = 0;
+        }
+    }, [keyboardCursor, marking, frame, displayWidth, stageWidth, panel, barsHidden]);
+    const positionActions = () => {
+        const image = img.current;
+        const container = stage.current;
+        if (!image || !container || !selection || !frame) return;
+        const bounds = image.getBoundingClientRect(),
+            viewport = container.getBoundingClientRect();
+        const center = bounds.left + ((selection[0] + selection[2]) / 2 / frame.width) * bounds.width;
+        const top = bounds.top + (selection[1] / frame.height) * bounds.height;
+        const bottom = bounds.top + (selection[3] / frame.height) * bounds.height;
+        const left = bounds.left + (selection[0] / frame.width) * bounds.width;
+        const right = bounds.left + (selection[2] / frame.width) * bounds.width;
+        const safeTop = viewport.top + (barsHidden ? 6 : 102);
+        const isVisible = bottom > safeTop && top < viewport.bottom && right > viewport.left && left < viewport.right;
+        const centerX =
+            viewport.width < 264
+                ? (viewport.left + viewport.right) / 2
+                : Math.max(viewport.left + 132, Math.min(viewport.right - 132, center));
+        setContextPosition({
+            left: centerX,
+            top: Math.max(safeTop, Math.min(viewport.bottom - 48, top - safeTop > 55 ? top - 48 : bottom + 8)),
+            visible: isVisible,
+        });
+    };
+    useLayoutEffect(() => {
+        positionActions();
+    }, [selection, frame, stageWidth, displayWidth, panel, barsHidden]);
+    const onStageScroll = () => {
+        const y = stage.current?.scrollTop ?? 0;
+        const delta = y - lastScroll.current;
+        if (delta * scrollDistance.current < 0) scrollDistance.current = 0;
+        scrollDistance.current += delta;
+        if (y < 12 || scrollDistance.current <= -6) {
+            setBarsHidden(false);
+            scrollDistance.current = 0;
+        } else if (y > 85 && scrollDistance.current >= 6) {
+            setBarsHidden(true);
+            scrollDistance.current = 0;
+        }
+        lastScroll.current = y;
+        positionActions();
+    };
+    const changePanel = (next: typeof panel) => {
+        if (panel === 'note' && next !== 'note') {
+            if (note && !window.confirm('Discard this private note?')) return;
+            setNote('');
+        }
+        setPanel(next);
+    };
+    const closePanel = () => {
+        if (panel === 'note' && note && !window.confirm('Discard this private note?')) return;
+        if (panel === 'note') {
+            setNote('');
+        }
+        setPanel(null);
+    };
     return (
-        <main className="mx-auto max-w-6xl space-y-5 p-5 text-slate-900">
+        <main className="reader-app">
             <Head title="PDF reader · Nexus Scholar" />
-            <header className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <span className="mr-4 font-serif text-lg font-semibold text-sky-900">Nexus Scholar</span>
-                    <a href="/research" className="text-sm underline">
-                        ← Research
-                    </a>
-                    <h1 className="text-2xl font-semibold">PDF reader</h1>
-                </div>
-                <span role="status" className="text-sm">
-                    {status}
-                </span>
-            </header>
-            <p>Open a local PDF to read and mark it. Saving evidence adds it to your personal library.</p>
-            <details open={!doc}>
-                <summary className="cursor-pointer font-medium">Open a local PDF</summary>
-                <div className="flex flex-wrap items-end gap-2">
-                    <label className="grow text-sm">
-                        Local PDF path
-                        <input
-                            aria-label="Local PDF path"
-                            className="mt-1 block w-full rounded border p-2"
-                            value={path}
-                            onChange={(e) => setPath(e.target.value)}
-                            placeholder="Paste an absolute path"
-                        />
-                    </label>
-                    <button
-                        className="rounded bg-slate-900 px-4 py-2 text-white"
-                        disabled={busy}
-                        onClick={() => void open()}
-                    >
-                        Open PDF
+            <div
+                className="reader-controls"
+                ref={controls}
+                aria-label="Reader controls"
+                data-hidden={barsHidden}
+                onFocusCapture={() => setBarsHidden(false)}
+                onKeyDownCapture={() => setBarsHidden(false)}
+            >
+                <header className="reader-brandbar">
+                    <span className="reader-logo">N</span>
+                    <span className="reader-brand">Nexus Scholar</span>
+                    <button type="button" onClick={() => changePanel(panel === 'library' ? null : 'library')}>
+                        <Library /> My library
                     </button>
-                </div>
-            </details>
-            {error && (
-                <p role="alert" className="rounded bg-red-50 p-3 text-red-900">
-                    {error}
-                </p>
-            )}
-            <details>
-                <summary className="cursor-pointer font-medium">Personal library ({items.length})</summary>
-                <p className="text-sm">Saved regions stay here if their source moves.</p>
-                <ul>
-                    {items.map((item) => (
-                        <li key={item.id} className="my-2 flex items-center gap-3">
-                            <span className="text-sm">
-                                {item.name} · page {item.page} {item.note && '· ' + item.note}
-                            </span>
-                            <button className="underline" disabled={busy} onClick={() => void open(item.id)}>
-                                Reopen
-                            </button>
-                            <button
-                                className="underline"
-                                disabled={busy}
-                                onClick={() => {
-                                    const replacement = window.prompt('Paste the path to the identical original PDF');
-                                    if (replacement) void open(item.id, replacement);
-                                }}
-                            >
-                                Locate original
-                            </button>
-                        </li>
-                    ))}
-                </ul>
-            </details>
-            {doc && (
-                <section className="space-y-3">
-                    <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-sky-200 bg-sky-50 py-3">
-                        <strong className="max-w-60 truncate" title={doc.name}>
-                            {doc.name}
-                        </strong>
-                        <button disabled={busy || page <= 1} onClick={() => void navigate(page - 1)}>
-                            Previous page
-                        </button>
-                        <span>
-                            Page {page} of {doc.pages}
-                        </span>
-                        <button disabled={busy || page >= doc.pages} onClick={() => void navigate(page + 1)}>
-                            Next page
-                        </button>
+                    <span className="reader-filename" title={doc?.name}>
+                        {doc?.name ?? 'PDF reader'}
+                    </span>
+                    <span className="reader-badge">{doc?.evidence ? 'Saved' : 'Temporary'}</span>
+                    <a href="/research">
+                        <ArrowLeft /> Research
+                    </a>
+                </header>
+                <nav className="reader-toolbar" aria-label="PDF controls">
+                    <button
+                        type="button"
+                        aria-label="Open file"
+                        title="Open file"
+                        onClick={() => changePanel(panel === 'file' ? null : 'file')}
+                    >
+                        <FolderOpen />
+                    </button>
+                    <span className="reader-group">
                         <button
+                            type="button"
+                            aria-label="Previous page"
+                            title="Previous page"
+                            disabled={!doc || busy || page <= 1}
+                            onClick={() => void navigate(page - 1)}
+                        >
+                            <ChevronLeft />
+                        </button>
+                        <span className="reader-page-count">
+                            {doc ? page : '–'} / {doc?.pages ?? '–'}
+                        </span>
+                        <button
+                            type="button"
+                            aria-label="Next page"
+                            title="Next page"
+                            disabled={!doc || busy || page >= doc.pages}
+                            onClick={() => void navigate(page + 1)}
+                        >
+                            <ChevronRight />
+                        </button>
+                    </span>
+                    <span className="reader-group">
+                        <button
+                            type="button"
+                            aria-label="Zoom out"
+                            title="Zoom out"
                             disabled={busy || !frame || width <= frame.min_width}
                             onClick={() => void navigate(page, Math.max(frame?.min_width ?? 600, width - 150))}
                         >
-                            Zoom out
+                            <Minus />
                         </button>
+                        <span>{Math.round((width / baseWidth) * 100)}%</span>
                         <button
+                            type="button"
+                            aria-label="Zoom in"
+                            title="Zoom in"
                             disabled={busy || !frame || width >= frame.max_width}
                             onClick={() => void navigate(page, Math.min(frame?.max_width ?? 1500, width + 150))}
                         >
-                            Zoom in
+                            <Plus />
                         </button>
-                        <button
-                            disabled={busy || !frame}
-                            onClick={() => {
-                                if (discard()) {
-                                    clear();
-                                    setShowSaved(false);
-                                    setStatus(
-                                        doc.evidence
-                                            ? 'Saved personal evidence.'
-                                            : 'Temporary: this PDF is not in your library.',
-                                    );
-                                    setMarking(true);
-                                }
-                            }}
-                        >
-                            Mark area
-                        </button>
-                        <button disabled={busy} onClick={() => void close()}>
-                            Close PDF
-                        </button>
-                    </div>
-                    {showSaved && !marking && doc.evidence && doc.note && page === doc.page && (
-                        <p className="rounded bg-slate-100 p-3">Private note: {doc.note}</p>
+                    </span>
+                    <button
+                        type="button"
+                        aria-label="Mark area"
+                        title="Mark area"
+                        aria-pressed={marking}
+                        disabled={busy || !frame}
+                        onClick={() => {
+                            if (marking) {
+                                clear();
+                                setStatus(
+                                    doc?.evidence
+                                        ? 'Saved personal evidence.'
+                                        : 'Temporary: this PDF is not in your library.',
+                                );
+                                return;
+                            }
+                            if (discard()) {
+                                clear();
+                                setPanel(null);
+                                setShowSaved(false);
+                                setStatus(
+                                    doc?.evidence
+                                        ? 'Saved personal evidence.'
+                                        : 'Temporary: this PDF is not in your library.',
+                                );
+                                setMarking(true);
+                            }
+                        }}
+                    >
+                        <Scan />
+                        <span className="reader-action-label">Mark area</span>
+                    </button>
+                    <button
+                        type="button"
+                        className="reader-annotations"
+                        aria-label="Annotations"
+                        title="Annotations"
+                        aria-pressed={panel === 'annotations'}
+                        onClick={() => changePanel(panel === 'annotations' ? null : 'annotations')}
+                    >
+                        <NotebookPen />
+                        <span className="reader-action-label">Annotations</span>
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Close PDF"
+                        title="Close PDF"
+                        disabled={busy || !doc}
+                        onClick={() => void close()}
+                    >
+                        <LogOut />
+                        <span className="reader-action-label">Close PDF</span>
+                    </button>
+                </nav>
+            </div>
+            <div className="reader-body">
+                <div
+                    className="reader-stage"
+                    ref={stage}
+                    aria-label="PDF page canvas"
+                    tabIndex={0}
+                    onScroll={onStageScroll}
+                >
+                    {error && (
+                        <p role="alert" className="reader-error">
+                            {error}
+                        </p>
                     )}
-                    <p className="h-6 text-sm" aria-live="polite">
-                        {marking ? 'Drag across a table, figure, or other area on the page.' : '\u00a0'}
-                    </p>
-                    {frame && (
-                        <div className="overflow-x-auto">
-                            <div className="mx-auto w-max">
-                                <div className="relative select-none" style={{ width: frame.width }}>
-                                    <img
-                                        ref={img}
-                                        src={`data:image/png;base64,${frame.image}`}
-                                        alt={`PDF page ${page}`}
-                                        draggable={false}
-                                        onPointerDown={start}
-                                        onPointerMove={move}
-                                        onPointerUp={end}
-                                        onLostPointerCapture={() => {
-                                            drag.current = null;
-                                            setPreview(null);
-                                        }}
-                                        onPointerCancel={() => {
-                                            drag.current = null;
-                                            setPreview(null);
-                                        }}
-                                        className={`block w-full max-w-none ${marking ? 'touch-none cursor-crosshair' : ''}`}
-                                    />
-                                    {visible && (
-                                        <div
-                                            aria-label="Selected area"
-                                            className="pointer-events-none absolute border-2 border-amber-600 bg-amber-300/25"
-                                            style={{
-                                                left: `${(visible[0] / frame.width) * 100}%`,
-                                                top: `${(visible[1] / frame.height) * 100}%`,
-                                                width: `${((visible[2] - visible[0]) / frame.width) * 100}%`,
-                                                height: `${((visible[3] - visible[1]) / frame.height) * 100}%`,
-                                            }}
-                                        />
-                                    )}
-                                </div>
-                            </div>
+                    {!doc && (
+                        <div className="reader-empty">
+                            <h1>Read a PDF</h1>
+                            <p>
+                                Open a local PDF to read and mark it. Saving evidence adds it to your personal library.
+                            </p>
                         </div>
                     )}
-                    {selection && (
-                        <div className="space-y-2 rounded border p-3">
-                            <p>Preview: selected area on page {page}. This is not saved yet.</p>
+                    {frame && (
+                        <div className="reader-sheet" style={{ width: displayWidth }}>
+                            <img
+                                ref={img}
+                                src={`data:image/png;base64,${frame.image}`}
+                                alt={`PDF page ${page}`}
+                                draggable={false}
+                                tabIndex={marking ? 0 : -1}
+                                onFocus={() => {
+                                    if (marking && !busy && frame && !keyboardCursor && !markStart.current)
+                                        setKeyboardCursor([Math.floor(frame.width / 2), Math.floor(frame.height / 2)]);
+                                }}
+                                onKeyDown={markWithKeyboard}
+                                onPointerDown={start}
+                                onPointerMove={move}
+                                onPointerUp={end}
+                                onLostPointerCapture={finishPointer}
+                                onPointerCancel={finishPointer}
+                                className={marking ? 'reader-marking' : ''}
+                            />
+                            {marking && keyboardCursor && (
+                                <span
+                                    aria-hidden="true"
+                                    className="reader-cursor"
+                                    style={{
+                                        left: `${(keyboardCursor[0] / frame.width) * 100}%`,
+                                        top: `${(keyboardCursor[1] / frame.height) * 100}%`,
+                                    }}
+                                />
+                            )}
+                            {visible && (
+                                <div
+                                    aria-label="Selected area"
+                                    className="reader-selection"
+                                    style={{
+                                        left: `${(visible[0] / frame.width) * 100}%`,
+                                        top: `${(visible[1] / frame.height) * 100}%`,
+                                        width: `${((visible[2] - visible[0]) / frame.width) * 100}%`,
+                                        height: `${((visible[3] - visible[1]) / frame.height) * 100}%`,
+                                    }}
+                                />
+                            )}
+                        </div>
+                    )}
+                    {selection && panel !== 'note' && contextPosition.visible && (
+                        <div
+                            className="reader-context"
+                            role="toolbar"
+                            aria-label="Selection actions"
+                            style={{ left: contextPosition.left, top: contextPosition.top }}
+                        >
                             <button
-                                disabled={busy}
+                                type="button"
                                 onClick={() => {
-                                    if (showNote && note && !window.confirm('Discard this private note?')) return;
-                                    if (showNote) setNote('');
-                                    setShowNote(!showNote);
+                                    setPanel('note');
                                 }}
                             >
-                                {showNote ? 'Close note' : 'Add private note'}
+                                <StickyNote /> Note
                             </button>
-                            {showNote && (
-                                <label className="block">
-                                    Private note
+                            <button type="button" disabled={busy} onClick={() => void save()}>
+                                <Bookmark /> Save evidence
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Dismiss selection"
+                                title="Dismiss selection"
+                                onClick={() => {
+                                    if (discard()) {
+                                        clear();
+                                        setStatus(
+                                            doc?.evidence
+                                                ? 'Saved personal evidence.'
+                                                : 'Temporary: this PDF is not in your library.',
+                                        );
+                                    }
+                                }}
+                            >
+                                <X />
+                            </button>
+                        </div>
+                    )}
+                </div>
+                {panel && (
+                    <aside
+                        className="reader-panel"
+                        aria-label={
+                            panel === 'note'
+                                ? 'Note editor'
+                                : panel === 'library'
+                                  ? 'My library'
+                                  : panel === 'file'
+                                    ? 'Open a local PDF'
+                                    : 'Annotations'
+                        }
+                    >
+                        <div className="reader-panel-heading">
+                            <h2>
+                                {panel === 'note'
+                                    ? 'Private note'
+                                    : panel === 'library'
+                                      ? 'My library'
+                                      : panel === 'file'
+                                        ? 'Open a local PDF'
+                                        : 'Annotations'}
+                            </h2>
+                            <button
+                                type="button"
+                                aria-label={panel === 'note' ? 'Close note' : 'Close panel'}
+                                title="Close panel"
+                                onClick={closePanel}
+                            >
+                                <X />
+                            </button>
+                        </div>
+                        {panel === 'file' && (
+                            <>
+                                <p>Paste the path to a local PDF. Opening it is temporary.</p>
+                                <label>
+                                    Local PDF path
+                                    <input
+                                        aria-label="Local PDF path"
+                                        value={path}
+                                        onChange={(e) => setPath(e.target.value)}
+                                        placeholder="Paste an absolute path"
+                                    />
+                                </label>
+                                <button className="reader-primary" disabled={busy} onClick={() => void open()}>
+                                    Open PDF
+                                </button>
+                            </>
+                        )}
+                        {panel === 'library' && (
+                            <>
+                                <p>Saved regions stay here if their source moves.</p>
+                                {items.length === 0 && <p>Nothing saved yet.</p>}
+                                {items.map((item) => (
+                                    <div className="reader-library-item" key={item.id}>
+                                        <strong>
+                                            {item.name} · page {item.page}
+                                        </strong>
+                                        {item.note && <p>{item.note}</p>}
+                                        <button disabled={busy} onClick={() => void open(item.id)}>
+                                            Reopen
+                                        </button>
+                                        <button
+                                            disabled={busy}
+                                            onClick={() => {
+                                                const replacement = window.prompt(
+                                                    'Paste the path to the identical original PDF',
+                                                );
+                                                if (replacement) void open(item.id, replacement);
+                                            }}
+                                        >
+                                            Locate original
+                                        </button>
+                                    </div>
+                                ))}
+                            </>
+                        )}
+                        {panel === 'note' && selection && (
+                            <>
+                                <p>Selected area · page {page}</p>
+                                <label>
+                                    <span className="sr-only">Private note</span>
                                     <textarea
-                                        className="block w-full rounded border p-2"
+                                        aria-label="Private note"
+                                        autoFocus
                                         disabled={busy}
                                         value={note}
                                         onChange={(e) => setNote(e.target.value)}
+                                        placeholder="Add a private note"
                                     />
                                 </label>
-                            )}
-                            <button
-                                className="block rounded bg-slate-900 px-4 py-2 text-white"
-                                disabled={busy}
-                                onClick={() => void save()}
-                            >
-                                {note ? 'Save evidence and private note' : 'Save evidence'}
-                            </button>
-                        </div>
-                    )}
-                </section>
-            )}
+                                <button className="reader-primary" disabled={busy} onClick={() => void save()}>
+                                    {note ? 'Save evidence and private note' : 'Save evidence'}
+                                </button>
+                            </>
+                        )}
+                        {panel === 'annotations' && (
+                            <>
+                                {showSaved && !marking && doc?.evidence && doc.note && page === doc.page ? (
+                                    <div className="reader-library-item">
+                                        <strong>Private note · page {doc.page}</strong>
+                                        <p>{doc.note}</p>
+                                    </div>
+                                ) : (
+                                    <p>No saved note on this page.</p>
+                                )}
+                            </>
+                        )}
+                    </aside>
+                )}
+            </div>
+            <footer className="reader-footer">
+                <span>Personal reader · {doc ? `Page ${page} of ${doc.pages}` : 'No PDF open'}</span>
+                <span role="status">
+                    {marking ? 'Drag to mark an area, or focus the page and use arrows and Enter.' : status}
+                </span>
+            </footer>
         </main>
     );
 }
