@@ -1,77 +1,51 @@
 # Nexus Scholar
 
-**A local-first workspace for planning a literature review, collecting studies and screening records.**
+Nexus Scholar is a public research-software workspace for systematic literature review tooling, scholarly search, citation-network analysis, screening workflows, and reproducible research artifacts.
 
-A review team needs to know exactly what it approved before searching for studies. Nexus Scholar turns a structured draft into a versioned protocol with a fingerprint and an approval receipt. The workspace keeps the draft history, approved protocol, and audit events together so the team can inspect its decisions and recover the same record from a backup.
+The work here is mostly Laravel/PHP backend engineering: reusable packages, command-line workflows, graph tooling, reference-management infrastructure, and hosted-product foundations for researchers who need review workflows that can be inspected later.
 
-## From research question to screening
+## Start Here
 
-1. **Define the review.** Create a workspace and record the research questions, eligibility criteria, and search intent in a structured draft.
-2. **Review the protocol.** Generate a preview from a saved revision. Inspect its content and required acknowledgments before approving it.
-3. **Approve a specific revision.** Approval records the exact previewed content as immutable protocol version 1, along with its fingerprint and receipt.
-4. **Collect references.** Import RIS or NBIB files in Corpus. With live discovery enabled, use Find to preview a search and stage results. Inspect the corpus preview before accepting it.
-5. **Screen studies.** Record decisions, resume at a pending study, resolve disagreements and seal the batch. Reviewer seats are local labels within one installation.
+If you are evaluating the work, start with these repositories:
 
-You can inspect the audit history, back up the workspace and verify a package during staged restore.
+- [`core`](https://github.com/nexus-scholar/core) - reusable PHP/Laravel package for systematic-review workflows: search, deduplication, screening, full-text artifacts, citation graphs, exports, and audit trails.
+- [`nexus-cli`](https://github.com/nexus-scholar/nexus-cli) - Laravel Artisan workspace for running review workflows from the command line and preserving local evidence.
+- [`nexus-web`](https://github.com/nexus-scholar/nexus-web) - Laravel/Inertia web application surface for hosted Nexus Scholar workflows.
+- [`graph-core`](https://github.com/nexus-scholar/graph-core) - reusable PHP graph data structures used by the citation-network work.
+- [`graph-algorithms`](https://github.com/nexus-scholar/graph-algorithms) - PHP graph algorithms package and successor to earlier graph experiments.
+- [`refmanager`](https://github.com/nexus-scholar/refmanager) - bibliographic import/export support across RIS, BibTeX, CSL-JSON, and EndNote XML.
 
-## Current scope
+## What This Workspace Is Trying To Prove
 
-The current workflow ends at screening. Extraction and synthesis are outside this scope. For an offline trial, import a synthetic reference file. Live searches require `NEXUS_DISCOVERY=live` when starting the app and may send queries and contact details to providers.
+Systematic reviews need more than search results. A serious review workflow should preserve where records came from, how duplicates were handled, which screening criteria were used, how human decisions were made, what graph or export artifacts were generated, and what changed over time.
 
-AI assistance is optional. Draft with AI sends the brief and saved draft details to the active model. Review its destination before sharing sensitive material. You can also copy a prompt and import suggestions manually. Proposed edits require researcher approval.
+The public Nexus Scholar repositories focus on that infrastructure:
 
-## Run locally
+- provider boundaries that keep search sources traceable;
+- deduplication records that explain why papers were merged;
+- screening workflows tied to criteria, reasons, and reviewer decisions;
+- citation graphs treated as inspectable artifacts, not only visualizations;
+- reference-management and export paths that can be audited;
+- CLI commands and generated files that make demos reproducible.
 
-Requires Go 1.27.5+ and Node.js 22.18+ on the 22.x line or 24.11+. Windows is the tested platform.
+## Research Direction
 
-Use a fresh data root for this development version. The application uses Scholar Discovery v0.1.1. Older search history uses different fingerprints and has no migration path in this branch.
+The broader research lane includes plant-disease AI, computer vision, and academic workflow automation. Public material is kept deliberately conservative: enough to show direction, tooling, and evidence discipline, without exposing unpublished methods, supervisor-sensitive thesis details, or claims that still need formal validation.
 
-~~~powershell
-npm.cmd ci
-npm.cmd run build
-go run .
-~~~
+This workspace also contains older prototypes and research-adjacent repositories. When a repository is experimental, superseded, or archived, treat it as historical context rather than the current product surface.
 
-The launcher opens a browser session on a loopback address. Workspace data is stored in the local NexusScholar user configuration directory by default. For an isolated trial, set `$env:NEXUS_DATA_ROOT = Join-Path $env:TEMP ([guid]::NewGuid().ToString())` before running `go run .` in a new PowerShell session.
+## Public Boundary
 
-## Architecture and verification
+The reusable core, CLI workflows, graph packages, reference tooling, documentation, and safe evidence artifacts are public so developers and researchers can inspect the system.
 
-Go compiles and validates protocols. [Scholar Discovery](https://github.com/nexus-scholar/scholar-discovery) provides search planning, execution, provider adapters and identifier lookup as a pinned Go dependency. [Scholar Corpus v0.2.0](https://github.com/nexus-scholar/scholar-corpus/releases/tag/v0.2.0) parses RIS and NBIB, proposes DOI groups and supplies advisory evidence for different titles within those groups. Nexus Scholar controls protocol authorization, citation chasing, persistence, audit history and corpus acceptance. Laravel for Go serves the application, and React renders the Review Desk.
+Hosted-product details, private roadmap decisions, credentials, client data, unpublished thesis methods, and sensitive experiment planning stay out of public repositories.
 
-Discovery staging freezes the ordered normalized records as JSON. Each occurrence carries its run ID, zero-based ordinal and complete Discovery record, including provider metadata and open-access status. Synthetic provider IDs identify content only. Discovery duplicate hints do not determine study membership. Uploaded RIS and NBIB exports retain their original bytes.
+That boundary is intentional: public work should clarify the system without turning the research or product process into an unfiltered archive.
 
-The preview and snapshot APIs return candidate pairs, evidence, conflicts and a truncation flag. Candidates remain separate unless a researcher explicitly groups them. The limit of 10,000 applies only to suggestions. Before acceptance, inspect possible duplicates, source records and identifier conflicts. Individual decisions change the proposed grouping; unresolved overlaps, changed evidence and unsafe proposed groups block acceptance until reviewed. For unselected fields, the preferred record is the fallback, shown with its source in the preview. Acceptance freezes the grouping and field provenance; existing snapshots and screening votes are unchanged.
+## Related Links
 
-Title comparisons are advisory and do not determine whether records describe the same work. Connected candidate sets show each constituent DOI title advisory. This version does not reinterpret unaccepted sources staged with an earlier Corpus version; use a fresh review and reimport them. Accepted snapshots remain available with their recorded provenance.
+- Public site and writing: [mouadh.org](https://mouadh.org)
+- Personal GitHub account: [mbsoft31](https://github.com/mbsoft31)
+- Nexus Scholar organization: [github.com/nexus-scholar](https://github.com/nexus-scholar)
 
-Batch review offers only complete, non-overlapping groups with consistent evidence. Inspect the records, select groups, choose a preferred record for each and give a rationale before approving; approval is explicit and limited to 50 groups at a time. Excluded groups remain available for individual review. Before acceptance, an unchanged batch can be undone as a whole; if any of its decisions has changed, review and undo those decisions individually. Batch actions and reversals are recorded in the decision history.
-
-Undo restores the underlying matching proposals, which can still contain automatically grouped records. A temporary submission error leaves the batch draft available for retry; a stale preview requires a fresh review.
-
-Use a fresh workspace for this version. Workspace schema 13 adds a distinct Discovery source format. Older staged sources without a parser marker cannot be mixed with new imports or rematched. Opening an older workspace can advance its schema, so preserve a backup before upgrading.
-
-~~~powershell
-go test ./...
-go vet ./...
-npm.cmd run types:check
-npm.cmd exec -- tsc --noEmit -p tests/regression
-~~~
-
-The Go suite checks canonical protocol bytes against reference fixtures and covers concurrent approvals, retry behavior, audit corruption, and backup and restore.
-
-### Browser and component tests
-
-Use the project-local tools from the application root. After `npm.cmd ci`, install the matching Chromium headless shell once and repeat after upgrading Playwright.
-
-~~~powershell
-npm.cmd run setup:browser
-npm.cmd run test:browser -- --list
-npm.cmd run test:browser
-npm.cmd run test:regression
-~~~
-
-Playwright Test builds the app, starts its own loopback server and uses a fresh database and browser context for each journey. Vitest runs the separate React regression checks. Run `npm.cmd run check` separately to inspect formatting and lint findings. Existing formatting differences remain outside CI.
-
-## License
-
-See [LICENSE.md](LICENSE.md) and [third-party notices](THIRD-PARTY-LICENSE.md). Bundled font licenses are in `resources/fonts/`.
+For the local-first application in this repository, see the [application guide](APPLICATION.md).
