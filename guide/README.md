@@ -1,8 +1,8 @@
 # Nexus Scholar
 
-**A local-first workspace for planning a literature review, collecting studies and screening records.**
+**Read papers, save evidence and conduct literature reviews in a local workspace.**
 
-A review team needs to know exactly what it approved before searching for studies. Nexus Scholar turns a structured draft into a versioned protocol with a fingerprint and an approval receipt. The workspace keeps the draft history, approved protocol, and audit events together so the team can inspect its decisions and recover the same record from a backup.
+Open a paper on its own or start a formal review. [Scholar Documents](https://github.com/nexus-scholar/scholar-documents) lets you return to a saved region on the original page. For formal reviews, Nexus Scholar keeps the approved protocol, source records and screening decisions together so you can trace how a study entered the review.
 
 ## Read a PDF without a review
 
@@ -82,4 +82,4 @@ Playwright Test builds the app, starts its own loopback server and uses a fresh 
 
 ## License
 
-See [LICENSE.md](LICENSE.md) and [third-party notices](THIRD-PARTY-LICENSE.md). Bundled font licenses are in `resources/fonts/`.
+See [LICENSE.md](../LICENSE.md) and [third-party notices](../THIRD-PARTY-LICENSE.md). Bundled font licenses are in `resources/fonts/`.
