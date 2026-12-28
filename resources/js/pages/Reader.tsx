@@ -64,6 +64,7 @@ export default function Reader() {
     const [status, setStatus] = useState('Temporary: opening a PDF does not save it.');
     const img = useRef<HTMLImageElement>(null);
     const stage = useRef<HTMLDivElement>(null);
+    const controls = useRef<HTMLDivElement>(null);
     const lastScroll = useRef(0);
     const scrollDistance = useRef(0);
     const drag = useRef<[number, number] | null>(null);
@@ -358,6 +359,27 @@ export default function Reader() {
         setStageWidth(el.clientWidth);
         return () => observer.disconnect();
     }, []);
+    useLayoutEffect(() => {
+        const image = img.current;
+        const container = stage.current;
+        if (!image || !container || !frame || !marking || !keyboardCursor || drag.current) return;
+        const bounds = image.getBoundingClientRect();
+        const viewport = container.getBoundingClientRect();
+        const chromeHeight = barsHidden ? 0 : (controls.current?.offsetHeight ?? 0);
+        const pointX = bounds.left + (keyboardCursor[0] / frame.width) * bounds.width;
+        const pointY = bounds.top + (keyboardCursor[1] / frame.height) * bounds.height;
+        const left = viewport.left + container.clientLeft + 16;
+        const right = viewport.left + container.clientLeft + container.clientWidth - 16;
+        const top = viewport.top + chromeHeight + 16;
+        const bottom = viewport.top + container.clientTop + container.clientHeight - 16;
+        const dx = pointX < left ? pointX - left : pointX > right ? pointX - right : 0;
+        const dy = pointY < top ? pointY - top : pointY > bottom ? pointY - bottom : 0;
+        if (dx || dy) {
+            container.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+            lastScroll.current = container.scrollTop;
+            scrollDistance.current = 0;
+        }
+    }, [keyboardCursor, marking, frame, displayWidth, stageWidth, panel, barsHidden]);
     const positionActions = () => {
         const image = img.current;
         const container = stage.current;
@@ -418,6 +440,7 @@ export default function Reader() {
             <Head title="PDF reader · Nexus Scholar" />
             <div
                 className="reader-controls"
+                ref={controls}
                 aria-label="Reader controls"
                 data-hidden={barsHidden}
                 onFocusCapture={() => setBarsHidden(false)}
@@ -575,7 +598,7 @@ export default function Reader() {
                                 draggable={false}
                                 tabIndex={marking ? 0 : -1}
                                 onFocus={() => {
-                                    if (marking && frame && !keyboardCursor)
+                                    if (marking && frame && !keyboardCursor && !drag.current)
                                         setKeyboardCursor([Math.floor(frame.width / 2), Math.floor(frame.height / 2)]);
                                 }}
                                 onKeyDown={markWithKeyboard}

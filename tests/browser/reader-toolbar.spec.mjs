@@ -121,3 +121,177 @@ test('reader presents contextual note actions and hides bars while scrolling dow
     await image2.press('Enter');
     await expect(actions).toBeVisible();
 });
+
+test('keyboard region marking keeps the cursor and actions visible on a short canvas', async ({ app }) => {
+    await app.setViewportSize({ width: 1250, height: 650 });
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=';
+    let savedCoordinates;
+    await app.route('**/api/v1/research/reader/**', async (route) => {
+        const action = new URL(route.request().url()).pathname.split('/').pop();
+        if (action === 'library') return route.fulfill({ json: { items: [] } });
+        if (action === 'open')
+            return route.fulfill({
+                json: {
+                    session: 'synthetic',
+                    name: 'synthetic.pdf',
+                    pages: 2,
+                    page: 1,
+                    width: 900,
+                    evidence: '',
+                    note: '',
+                },
+            });
+        if (action === 'save') {
+            savedCoordinates = route.request().postDataJSON();
+            return route.fulfill({ json: { id: 'saved' } });
+        }
+        if (action === 'render') {
+            const width = route.request().postDataJSON().width;
+            return route.fulfill({
+                json: { frame: 'frame', image: png, width, height: width * 2, min_width: 600, max_width: 1500 },
+            });
+        }
+        return route.fulfill({ json: {} });
+    });
+    await app.goto(new URL('/research/reader', app.url()).href);
+    await app.getByLabel('Local PDF path').fill('C:\\synthetic.pdf');
+    await app.getByRole('button', { name: 'Open PDF', exact: true }).click();
+    await app.getByRole('button', { name: 'Next page' }).click();
+    await app.getByRole('button', { name: 'Zoom in' }).click();
+    await expect(app.getByText('117%', { exact: true })).toBeVisible();
+    const image = app.getByAltText('PDF page 2');
+    await image.evaluate((el) => {
+        el.style.height = '1800px';
+    });
+    const stage = app.getByLabel('PDF page canvas');
+    const controls = app.getByLabel('Reader controls');
+    const cursor = app.locator('.reader-cursor');
+    const assertCursorVisible = async () => {
+        await expect
+            .poll(async () => {
+                const [point, canvas, chrome] = await Promise.all([
+                    cursor.boundingBox(),
+                    stage.boundingBox(),
+                    controls.boundingBox(),
+                ]);
+                return (
+                    point &&
+                    point.y >= Math.max(canvas.y, chrome.y + chrome.height) &&
+                    point.y + point.height <= canvas.y + canvas.height &&
+                    point.x >= canvas.x &&
+                    point.x + point.width <= canvas.x + canvas.width
+                );
+            })
+            .toBe(true);
+    };
+    await app.getByRole('button', { name: 'Mark area' }).click();
+    await image.focus();
+    await assertCursorVisible();
+    for (let n = 0; n < 35; n++) await image.press('Shift+ArrowDown');
+    await assertCursorVisible();
+    await image.press('Enter');
+    await image.press('Shift+ArrowRight');
+    await image.press('Shift+ArrowDown');
+    await image.press('Enter');
+    const actions = app.getByRole('toolbar', { name: 'Selection actions' });
+    await expect(actions).toBeVisible();
+    await app.keyboard.press('Tab');
+    await expect(actions.getByRole('button', { name: 'Note', exact: true })).toBeFocused();
+    await app.keyboard.press('Tab');
+    await expect(actions.getByRole('button', { name: 'Save evidence', exact: true })).toBeFocused();
+    await expect.poll(() => app.evaluate(() => window.scrollY)).toBe(0);
+    await app.keyboard.press('Enter');
+    await expect
+        .poll(
+            () =>
+                savedCoordinates && [
+                    savedCoordinates.x1,
+                    savedCoordinates.y1,
+                    savedCoordinates.x2,
+                    savedCoordinates.y2,
+                ],
+        )
+        .toEqual([525, 1400, 535, 1410]);
+    await expect(app.getByText('Saved to your personal library.', { exact: true })).toBeVisible();
+    await app.setViewportSize({ width: 390, height: 650 });
+    for (const percent of ['133%', '150%', '167%']) {
+        await app.getByRole('button', { name: 'Zoom in' }).click();
+        await expect(app.getByText(percent, { exact: true })).toBeVisible();
+    }
+    await image.evaluate((el) => {
+        el.style.height = el.getBoundingClientRect().width * 2 + 'px';
+    });
+    await app.getByRole('button', { name: 'Mark area' }).click();
+    await image.focus();
+    for (let n = 0; n < 60; n++) await image.press('Shift+ArrowRight');
+    await expect.poll(() => stage.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    await assertCursorVisible();
+    for (let n = 0; n < 35; n++) await image.press('Shift+ArrowUp');
+    await assertCursorVisible();
+    await stage.evaluate((el) => {
+        el.scrollTop += 200;
+        el.dispatchEvent(new Event('scroll'));
+    });
+    await expect(controls).toHaveAttribute('data-hidden', 'true');
+    await stage.evaluate((el) => {
+        el.scrollTop -= 100;
+        el.dispatchEvent(new Event('scroll'));
+    });
+    await expect(controls).toHaveAttribute('data-hidden', 'false');
+    await assertCursorVisible();
+});
+
+test('pointer marking does not scroll when the image receives focus', async ({ app }) => {
+    await app.setViewportSize({ width: 840, height: 505 });
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aWQAAAAASUVORK5CYII=';
+    await app.route('**/api/v1/research/reader/**', async (route) => {
+        const action = new URL(route.request().url()).pathname.split('/').pop();
+        if (action === 'library') return route.fulfill({ json: { items: [] } });
+        if (action === 'open')
+            return route.fulfill({
+                json: {
+                    session: 'synthetic',
+                    name: 'synthetic.pdf',
+                    pages: 2,
+                    page: 1,
+                    width: 900,
+                    evidence: '',
+                    note: '',
+                },
+            });
+        if (action === 'render') {
+            const width = route.request().postDataJSON().width;
+            return route.fulfill({
+                json: { frame: 'frame', image: png, width, height: width * 2, min_width: 600, max_width: 1500 },
+            });
+        }
+        return route.fulfill({ json: {} });
+    });
+    await app.goto(new URL('/research/reader', app.url()).href);
+    await app.getByLabel('Local PDF path').fill('C:\\synthetic.pdf');
+    await app.getByRole('button', { name: 'Open PDF', exact: true }).click();
+    await app.getByRole('button', { name: 'Next page' }).click();
+    for (const percent of ['117%', '133%', '150%', '167%']) {
+        await app.getByRole('button', { name: 'Zoom in' }).click();
+        await expect(app.getByText(percent, { exact: true })).toBeVisible();
+    }
+    const image = app.getByAltText('PDF page 2');
+    await image.evaluate((el) => {
+        el.style.height = el.getBoundingClientRect().width * 2 + 'px';
+    });
+    const stage = app.getByLabel('PDF page canvas');
+    await stage.evaluate((el) => {
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+    });
+    await app.getByRole('button', { name: 'Mark area' }).click();
+    const bounds = await image.boundingBox();
+    await app.mouse.move(Math.max(bounds.x + 50, 100), bounds.y + 80);
+    await app.mouse.down();
+    await app.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    expect(await stage.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(app.locator('.reader-cursor')).toHaveCount(0);
+    await app.mouse.move(Math.max(bounds.x + 100, 150), bounds.y + 130);
+    await app.mouse.up();
+    await expect(app.getByRole('toolbar', { name: 'Selection actions' })).toBeVisible();
+});
