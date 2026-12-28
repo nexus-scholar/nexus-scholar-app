@@ -58,6 +58,7 @@ test('authorized export can be staged and inspected in an isolated review', asyn
             incomplete: preview.candidates_truncated,
             groups: preview.duplicate_review.groups.length,
             advisories: preview.duplicate_review.groups.filter((group) => group.title_advisory).length,
+            advisory_index: preview.duplicate_review.groups.findIndex((group) => group.title_advisory),
             conflicts: preview.decision_resolution.conflicts.length,
             batch_eligible: batch.eligible.length,
             example:
@@ -69,6 +70,30 @@ test('authorized export can be staged and inspected in an isolated review', asyn
     }, ids);
     expect(data.records).toBeGreaterThan(0);
     console.log('Authorized export aggregate:', JSON.stringify(data));
+    if (process.env.NEXUS_INSPECT_ADVISORY === '1') {
+        expect(data.advisory_index).toBeGreaterThanOrEqual(0);
+        const assessment = app.getByText('Duplicate review assessment', { exact: true }).locator('..').locator('..');
+        for (let i = 0; i < Math.floor(data.advisory_index / 20); i++) {
+            await assessment.getByRole('button', { name: 'Next', exact: true }).click();
+        }
+        const group = assessment.locator('details').filter({ hasText: `Proposed group ${data.advisory_index + 1} ·` });
+        await group.locator('summary').click();
+        await expect(group.getByText(/Different titles share DOI/)).toBeVisible();
+        await expect(group.getByText(/corpus-doi-title-advisory-v1/)).toBeVisible();
+        await expect(group.getByText(/comparison:/).first()).toBeVisible();
+    }
+    if (process.env.NEXUS_EXERCISE_BATCH === '1') {
+        expect(data.batch_eligible).toBeGreaterThan(0);
+        const batchReview = app.getByRole('heading', { name: 'Batch duplicate review' }).locator('..').locator('..');
+        await batchReview.getByRole('checkbox').first().check();
+        await batchReview.getByLabel('Preferred record (required)').selectOption({ index: 1 });
+        await batchReview.getByLabel('Rationale (required)').fill('Exercise batch on authorized sample');
+        await app.getByRole('button', { name: 'Approve selected groups', exact: true }).click();
+        await expect(app.getByRole('heading', { name: 'Batch decision history' })).toBeVisible();
+        await app.getByLabel('Reason for undo', { exact: true }).fill('Exercise batch undo');
+        await app.getByRole('button', { name: 'Undo batch', exact: true }).click();
+        await expect(app.getByText('this batch was undone')).toBeVisible();
+    }
     if (process.env.NEXUS_EXERCISE_DUPLICATES === '1') {
         expect(data.groups).toBeGreaterThan(0);
         await app.getByLabel('Group to review').selectOption({ index: 1 });
