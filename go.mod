@@ -7,6 +7,7 @@ ignore ./node_modules
 require (
 	github.com/nexus-scholar/scholar-corpus v0.2.0
 	github.com/nexus-scholar/scholar-discovery v0.1.1
+	github.com/nexus-scholar/scholar-documents v0.5.1-0.20261228113419-dde8ed3b6493
 	go.laravel.com v0.2.0
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.62.0
@@ -16,6 +17,7 @@ require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
+	github.com/ebitengine/purego v0.10.1 // indirect
 	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/gertd/go-pluralize v0.2.1 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect

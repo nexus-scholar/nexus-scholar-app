@@ -4,6 +4,14 @@
 
 A review team needs to know exactly what it approved before searching for studies. Nexus Scholar turns a structured draft into a versioned protocol with a fingerprint and an approval receipt. The workspace keeps the draft history, approved protocol, and audit events together so the team can inspect its decisions and recover the same record from a backup.
 
+## Read a PDF without a review
+
+On Windows, choose **Open PDF** from the research screen and paste the absolute path of a local PDF. Reading is temporary: opening or closing the file does not add it to your library. Navigate pages and use **Mark area** to select a table, figure or passage. Choose **Save evidence** to add that region to your personal library, or enter a private note and choose **Save evidence and private note**. The original PDF is not modified.
+
+Reopen a saved region from **Personal library** after restarting. If the file moved, choose **Locate original** and supply the same bytes at their new path. A changed file cannot silently replace the saved source; select new evidence from it instead. Notes are personal and are not published to a review. Personal evidence is stored in the local catalog; workspace backups do not include it or the original PDFs. Preserve both separately.
+
+The Windows reader requires a compatible PDFium library supplied separately. Set the absolute path in `SCHOLAR_PDFIUM_DLL` before starting the app, or place `pdfium.dll` beside the executable. If unavailable, reading is unavailable while the rest of the application remains usable. The reader accepts local fixed or removable drive paths and does not perform OCR. Temporary sessions expire after 30 minutes.
+
 ## From research question to screening
 
 1. **Define the review.** Create a workspace and record the research questions, eligibility criteria, and search intent in a structured draft.
@@ -16,7 +24,7 @@ You can inspect the audit history, back up the workspace and verify a package du
 
 ## Current scope
 
-The current workflow ends at screening. Extraction and synthesis are outside this scope. For an offline trial, import a synthetic reference file. Live searches require `NEXUS_DISCOVERY=live` when starting the app and may send queries and contact details to providers.
+The formal review workflow ends at screening. Project-linked extraction and synthesis are outside this scope. For an offline trial, import a synthetic reference file. Live searches require `NEXUS_DISCOVERY=live` when starting the app and may send queries and contact details to providers.
 
 AI assistance is optional. Draft with AI sends the brief and saved draft details to the active model. Review its destination before sharing sensitive material. You can also copy a prompt and import suggestions manually. Proposed edits require researcher approval.
 

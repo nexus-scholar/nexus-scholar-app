@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"app/handlers/pdfreader"
 	"app/handlers/researchworkspaces"
 	"app/internal/ai"
 	"app/internal/localauth"
@@ -23,5 +24,6 @@ func Research(route *routing.Router, boundary *localauth.Boundary, store researc
 			return inertia.Render("Research", nil)
 		})
 	})
+	pdfreader.Register(route, boundary, store)
 	researchworkspaces.Handler{Store: store, Security: boundary, AI: aiGateway}.Register(route)
 }
