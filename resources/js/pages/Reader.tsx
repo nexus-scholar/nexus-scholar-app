@@ -20,8 +20,7 @@ type Frame = {
 };
 type Rect = [number, number, number, number];
 const root = '/api/v1/research/reader';
-const post = <T,>(action: string, body: object) =>
-    request<T>(`${root}/${action}`, 'POST', JSON.stringify(body));
+const post = <T,>(action: string, body: object) => request<T>(`${root}/${action}`, 'POST', JSON.stringify(body));
 
 export default function Reader() {
     const [path, setPath] = useState('');
@@ -35,11 +34,10 @@ export default function Reader() {
     const [note, setNote] = useState('');
     const [showNote, setShowNote] = useState(false);
     const [marking, setMarking] = useState(false);
+    const [showSaved, setShowSaved] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
-    const [status, setStatus] = useState(
-        'Temporary: opening a PDF does not save it.',
-    );
+    const [status, setStatus] = useState('Temporary: opening a PDF does not save it.');
     const img = useRef<HTMLImageElement>(null);
     const drag = useRef<[number, number] | null>(null);
     const sequence = useRef(0);
@@ -49,9 +47,7 @@ export default function Reader() {
         setItems(x.items);
     };
     useEffect(() => {
-        void loadLibrary().catch(() =>
-            setError('Could not load your personal library.'),
-        );
+        void loadLibrary().catch(() => setError('Could not load your personal library.'));
     }, []);
     useEffect(() => {
         const onLeave = (e: BeforeUnloadEvent) => {
@@ -63,9 +59,7 @@ export default function Reader() {
         window.addEventListener('beforeunload', onLeave);
         return () => window.removeEventListener('beforeunload', onLeave);
     }, [dirty]);
-    const discard = () =>
-        !dirty ||
-        window.confirm('Discard the unsaved selection and private note?');
+    const discard = () => !dirty || window.confirm('Discard the unsaved selection and private note?');
     const clear = () => {
         drag.current = null;
         setSelection(null);
@@ -80,9 +74,7 @@ export default function Reader() {
         try {
             await fn();
         } catch (e) {
-            setError(
-                e instanceof Error ? e.message : 'Reader operation failed.',
-            );
+            setError(e instanceof Error ? e.message : 'Reader operation failed.');
         } finally {
             setBusy(false);
         }
@@ -105,33 +97,21 @@ export default function Reader() {
         if (!discard()) return;
         await run(async () => {
             const previous = doc;
-            const d = await post<Open>(
-                id ? 'reopen' : 'open',
-                id ? { id, path: relocation } : { path },
-            );
-            if (previous)
-                await post('close', { session: previous.session }).catch(
-                    () => {},
-                );
+            const d = await post<Open>(id ? 'reopen' : 'open', id ? { id, path: relocation } : { path });
+            if (previous) await post('close', { session: previous.session }).catch(() => {});
             clear();
             setPath('');
             setDoc(d);
-            setStatus(
-                id
-                    ? 'Saved personal evidence.'
-                    : 'Temporary: this PDF is not in your library.',
-            );
+            setShowSaved(Boolean(d.evidence));
+            setStatus(id ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
             await render(d, d.page, width);
+            if (relocation) await loadLibrary();
         });
     }
     async function navigate(p: number, w = width) {
         if (!doc || !discard()) return;
         clear();
-        setStatus(
-            doc.evidence
-                ? 'Saved personal evidence.'
-                : 'Temporary: this PDF is not in your library.',
-        );
+        setStatus(doc.evidence ? 'Saved personal evidence.' : 'Temporary: this PDF is not in your library.');
         setWidth(w);
         await run(() => render(doc, p, w));
     }
@@ -147,21 +127,12 @@ export default function Reader() {
             await post('close', { session: d.session });
         });
     }
-    function point(
-        e: React.PointerEvent<HTMLImageElement>,
-    ): [number, number] | null {
+    function point(e: React.PointerEvent<HTMLImageElement>): [number, number] | null {
         if (!frame || !img.current) return null;
         const b = img.current.getBoundingClientRect();
         const x = ((e.clientX - b.left) * frame.width) / b.width,
             y = ((e.clientY - b.top) * frame.height) / b.height;
-        if (
-            !Number.isFinite(x) ||
-            !Number.isFinite(y) ||
-            x < 0 ||
-            y < 0 ||
-            x > frame.width ||
-            y > frame.height
-        )
+        if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > frame.width || y > frame.height)
             return null;
         return [x, y];
     }
@@ -221,26 +192,21 @@ export default function Reader() {
             });
             const updated = { ...doc, evidence: saved.id, page, note };
             setDoc(updated);
+            setShowSaved(true);
             clear();
-            setStatus(
-                note
-                    ? 'Saved to your personal library with a private note.'
-                    : 'Saved to your personal library.',
-            );
+            setStatus(note ? 'Saved to your personal library with a private note.' : 'Saved to your personal library.');
             await loadLibrary();
             await render(updated, page, width);
         });
     }
     const visible =
-        preview || selection || (frame?.selection as Rect | undefined);
+        preview || selection || (showSaved && !marking ? (frame?.selection as Rect | undefined) : undefined);
     return (
         <main className="mx-auto max-w-6xl space-y-5 p-5 text-slate-900">
             <Head title="PDF reader · Nexus Scholar" />
             <header className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                    <span className="mr-4 font-serif text-lg font-semibold text-sky-900">
-                        Nexus Scholar
-                    </span>
+                    <span className="mr-4 font-serif text-lg font-semibold text-sky-900">Nexus Scholar</span>
                     <a
                         href="/research"
                         onClick={(e) => {
@@ -256,14 +222,9 @@ export default function Reader() {
                     {status}
                 </span>
             </header>
-            <p>
-                Open a local PDF to read and mark it. Saving evidence adds it to
-                your personal library.
-            </p>
+            <p>Open a local PDF to read and mark it. Saving evidence adds it to your personal library.</p>
             <details open={!doc}>
-                <summary className="cursor-pointer font-medium">
-                    Open a local PDF
-                </summary>
+                <summary className="cursor-pointer font-medium">Open a local PDF</summary>
                 <div className="flex flex-wrap items-end gap-2">
                     <label className="grow text-sm">
                         Local PDF path
@@ -290,38 +251,23 @@ export default function Reader() {
                 </p>
             )}
             <details>
-                <summary className="cursor-pointer font-medium">
-                    Personal library ({items.length})
-                </summary>
-                <p className="text-sm">
-                    Saved regions stay here if their source moves.
-                </p>
+                <summary className="cursor-pointer font-medium">Personal library ({items.length})</summary>
+                <p className="text-sm">Saved regions stay here if their source moves.</p>
                 <ul>
                     {items.map((item) => (
-                        <li
-                            key={item.id}
-                            className="my-2 flex items-center gap-3"
-                        >
+                        <li key={item.id} className="my-2 flex items-center gap-3">
                             <span className="text-sm">
-                                {item.name} · page {item.page}{' '}
-                                {item.note && '· ' + item.note}
+                                {item.name} · page {item.page} {item.note && '· ' + item.note}
                             </span>
-                            <button
-                                className="underline"
-                                disabled={busy}
-                                onClick={() => void open(item.id)}
-                            >
+                            <button className="underline" disabled={busy} onClick={() => void open(item.id)}>
                                 Reopen
                             </button>
                             <button
                                 className="underline"
                                 disabled={busy}
                                 onClick={() => {
-                                    const replacement = window.prompt(
-                                        'Paste the path to the identical original PDF',
-                                    );
-                                    if (replacement)
-                                        void open(item.id, replacement);
+                                    const replacement = window.prompt('Paste the path to the identical original PDF');
+                                    if (replacement) void open(item.id, replacement);
                                 }}
                             >
                                 Locate original
@@ -336,31 +282,19 @@ export default function Reader() {
                         <strong className="max-w-60 truncate" title={doc.name}>
                             {doc.name}
                         </strong>
-                        <button
-                            disabled={busy || page <= 1}
-                            onClick={() => void navigate(page - 1)}
-                        >
+                        <button disabled={busy || page <= 1} onClick={() => void navigate(page - 1)}>
                             Previous page
                         </button>
                         <span>
                             Page {page} of {doc.pages}
                         </span>
-                        <button
-                            disabled={busy || page >= doc.pages}
-                            onClick={() => void navigate(page + 1)}
-                        >
+                        <button disabled={busy || page >= doc.pages} onClick={() => void navigate(page + 1)}>
                             Next page
                         </button>
-                        <button
-                            disabled={busy || width <= 600}
-                            onClick={() => void navigate(page, width - 150)}
-                        >
+                        <button disabled={busy || width <= 600} onClick={() => void navigate(page, width - 150)}>
                             Zoom out
                         </button>
-                        <button
-                            disabled={busy || width >= 1500}
-                            onClick={() => void navigate(page, width + 150)}
-                        >
+                        <button disabled={busy || width >= 1500} onClick={() => void navigate(page, width + 150)}>
                             Zoom in
                         </button>
                         <button
@@ -368,6 +302,12 @@ export default function Reader() {
                             onClick={() => {
                                 if (discard()) {
                                     clear();
+                                    setShowSaved(false);
+                                    setStatus(
+                                        doc.evidence
+                                            ? 'Saved personal evidence.'
+                                            : 'Temporary: this PDF is not in your library.',
+                                    );
                                     setMarking(true);
                                 }
                             }}
@@ -378,23 +318,16 @@ export default function Reader() {
                             Close PDF
                         </button>
                     </div>
-                    {doc.evidence && doc.note && page === doc.page && (
-                        <p className="rounded bg-slate-100 p-3">
-                            Private note: {doc.note}
-                        </p>
+                    {showSaved && !marking && doc.evidence && doc.note && page === doc.page && (
+                        <p className="rounded bg-slate-100 p-3">Private note: {doc.note}</p>
                     )}
                     <p className="h-6 text-sm" aria-live="polite">
-                        {marking
-                            ? 'Drag across a table, figure, or other area on the page.'
-                            : '\u00a0'}
+                        {marking ? 'Drag across a table, figure, or other area on the page.' : '\u00a0'}
                     </p>
                     {frame && (
                         <div className="overflow-x-auto">
                             <div className="mx-auto w-max">
-                                <div
-                                    className="relative select-none"
-                                    style={{ width: frame.width }}
-                                >
+                                <div className="relative select-none" style={{ width: frame.width }}>
                                     <img
                                         ref={img}
                                         src={`data:image/png;base64,${frame.image}`}
@@ -411,7 +344,7 @@ export default function Reader() {
                                             drag.current = null;
                                             setPreview(null);
                                         }}
-                                        className={`block w-full max-w-none touch-none ${marking ? 'cursor-crosshair' : ''}`}
+                                        className={`block w-full max-w-none ${marking ? 'touch-none cursor-crosshair' : ''}`}
                                     />
                                     {visible && (
                                         <div
@@ -431,21 +364,11 @@ export default function Reader() {
                     )}
                     {selection && (
                         <div className="space-y-2 rounded border p-3">
-                            <p>
-                                Preview: selected area on page {page}. This is
-                                not saved yet.
-                            </p>
+                            <p>Preview: selected area on page {page}. This is not saved yet.</p>
                             <button
                                 disabled={busy}
                                 onClick={() => {
-                                    if (
-                                        showNote &&
-                                        note &&
-                                        !window.confirm(
-                                            'Discard this private note?',
-                                        )
-                                    )
-                                        return;
+                                    if (showNote && note && !window.confirm('Discard this private note?')) return;
                                     if (showNote) setNote('');
                                     setShowNote(!showNote);
                                 }}
@@ -459,9 +382,7 @@ export default function Reader() {
                                         className="block w-full rounded border p-2"
                                         disabled={busy}
                                         value={note}
-                                        onChange={(e) =>
-                                            setNote(e.target.value)
-                                        }
+                                        onChange={(e) => setNote(e.target.value)}
                                     />
                                 </label>
                             )}
@@ -470,9 +391,7 @@ export default function Reader() {
                                 disabled={busy}
                                 onClick={() => void save()}
                             >
-                                {note
-                                    ? 'Save evidence and private note'
-                                    : 'Save evidence'}
+                                {note ? 'Save evidence and private note' : 'Save evidence'}
                             </button>
                         </div>
                     )}
